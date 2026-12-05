@@ -16,7 +16,7 @@ The existing production database has no tenant IDs. Do not deploy the new code a
 
 ## Secrets
 
-Set `MONGO_URI`, `JWT_SECRET` (at least 32 random characters), `CLIENT_URL`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in the deployment secret manager. Never commit `.env`. Rotate database, JWT, SMTP, and Cloudinary credentials if any were ever committed or exposed. Configure only production frontend origins in `CLIENT_URL`/the CORS allowlist. `TRUST_PROXY_HOPS` must match the real proxy chain.
+Set `MONGO_URI` or `MONGODB_URI`, `JWT_SECRET` (at least 32 random characters), `CLIENT_URL`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in the deployment secret manager. The Atlas Vercel integration provides `MONGODB_URI`; the backend accepts either MongoDB variable name. Never commit `.env`. Rotate database, JWT, SMTP, and Cloudinary credentials if any were ever committed or exposed. Configure only production frontend origins in `CLIENT_URL`/the CORS allowlist. `TRUST_PROXY_HOPS` must match the real proxy chain.
 
 ## Rate limiting and audit
 

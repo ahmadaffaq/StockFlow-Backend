@@ -19,7 +19,11 @@ test('sale and refund postings use COGS, inventory, revenue, and settlement acco
     Bank: 'bank', Cash: 'cash'
   };
   const posted = [];
-  Account.findOne = async filter => ({ _id: accounts[filter.type] });
+  Account.findOne = filter => {
+    const account = { _id: accounts[filter.type] };
+    account.session = async () => account;
+    return account;
+  };
   AccountingService.createJournalEntry = async data => { posted.push(data); };
   try {
     const sale = { _id: 'sale-1', sellerId: 'seller-1', accountingBaseAmount: 40, items: [{ quantity: 2, unitCost: 5 }] };
@@ -49,7 +53,10 @@ test('journal-entry idempotency skips a previously posted tenant key', async () 
   const originalFindOne = JournalEntry.findOne;
   const existing = { _id: 'existing-entry' };
   let query = null;
-  JournalEntry.findOne = async value => { query = value; return existing; };
+  JournalEntry.findOne = value => {
+    query = value;
+    return { session: async () => existing };
+  };
   try {
     const result = await AccountingService.createJournalEntry({ idempotencyKey: 'tenant-sale-key', entries: [] });
     assert.deepEqual(query, { idempotencyKey: 'tenant-sale-key' });

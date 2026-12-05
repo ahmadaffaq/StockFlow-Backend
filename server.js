@@ -6,7 +6,11 @@ const { randomUUID } = require('node:crypto');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('./middleware/rateLimit');
 const auditLog = require('./middleware/auditLog');
+const getMongoUri = require('./utils/mongoUri');
 if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: true });
+// MongoDB Atlas' Vercel integration provisions MONGODB_URI; keep MONGO_URI
+// supported for existing deployments and local environment files.
+const mongoUri = getMongoUri();
 
 
 const path = require('path');
@@ -22,8 +26,8 @@ app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 1));
 if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
   throw new Error('JWT_SECRET must be set to a random value of at least 32 characters in production');
 }
-if (process.env.NODE_ENV === 'production' && !process.env.MONGO_URI) {
-  throw new Error('MONGO_URI must be configured in production');
+if (process.env.NODE_ENV === 'production' && !mongoUri) {
+  throw new Error('MONGO_URI or MONGODB_URI must be configured in production');
 }
 
 // Body parsing middleware with error handling
@@ -68,15 +72,15 @@ if (process.env.SERVE_LOCAL_UPLOADS === 'true') {
 let databaseReady;
 mongoose.set('autoIndex', process.env.NODE_ENV !== 'production');
 
-if (!process.env.MONGO_URI) {
-  const message = 'Missing required environment variable: MONGO_URI';
+if (!mongoUri) {
+  const message = 'Missing required environment variable: MONGO_URI or MONGODB_URI';
   console.error(message);
   databaseReady = Promise.reject(new Error(message));
   // Avoid an unhandled rejection before the request middleware consumes it.
   databaseReady.catch(() => {});
 } else {
   console.log('Attempting to connect to MongoDB...');
-  databaseReady = mongoose.connect(process.env.MONGO_URI, {
+  databaseReady = mongoose.connect(mongoUri, {
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 45000,
   })
