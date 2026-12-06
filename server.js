@@ -7,6 +7,7 @@ const cookieParser = require('cookie-parser');
 const rateLimit = require('./middleware/rateLimit');
 const auditLog = require('./middleware/auditLog');
 const getMongoUri = require('./utils/mongoUri');
+const describeMongoTarget = require('./utils/mongoTarget');
 if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: true });
 // MongoDB Atlas' Vercel integration provisions MONGODB_URI; keep MONGO_URI
 // supported for existing deployments and local environment files.
@@ -72,25 +73,45 @@ if (process.env.SERVE_LOCAL_UPLOADS === 'true') {
 let databaseReady;
 mongoose.set('autoIndex', process.env.NODE_ENV !== 'production');
 
-if (!mongoUri) {
-  const message = 'Missing required environment variable: MONGO_URI or MONGODB_URI';
-  console.error(message);
-  databaseReady = Promise.reject(new Error(message));
-  // Avoid an unhandled rejection before the request middleware consumes it.
-  databaseReady.catch(() => {});
-} else {
-  console.log('Attempting to connect to MongoDB...');
-  databaseReady = mongoose.connect(mongoUri, {
+const mongoVariableName = process.env.MONGO_URI ? 'MONGO_URI' : process.env.MONGODB_URI ? 'MONGODB_URI' : null;
+const mongoTarget = describeMongoTarget(mongoUri, process.env.MONGO_DB_NAME, mongoVariableName);
+
+async function connectToMongo() {
+  if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (databaseReady) return databaseReady;
+  if (!mongoUri) throw new Error('Missing required environment variable: MONGO_URI or MONGODB_URI');
+
+  console.log('Attempting to connect to MongoDB:', mongoTarget);
+  const options = {
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 45000,
-  })
-    .then(async () => {
-      console.log('MongoDB connected successfully');
+  };
+  if (process.env.MONGO_DB_NAME) options.dbName = process.env.MONGO_DB_NAME;
+
+  databaseReady = mongoose.connect(mongoUri, options)
+    .then(() => {
+      console.log('MongoDB connected successfully:', mongoTarget);
+      return mongoose.connection;
     })
     .catch(err => {
+      // A failed initial connection is not retried by Mongoose. Clear the cached
+      // promise so a later Vercel invocation can retry after configuration/network fixes.
+      databaseReady = null;
       console.error('MongoDB connection error:', err.message);
       throw err;
     });
+  return databaseReady;
+}
+
+mongoose.connection.on('disconnected', () => {
+  databaseReady = null;
+  console.warn('MongoDB disconnected; the next API request will retry the connection');
+});
+
+if (!mongoUri) {
+  console.error('Missing required environment variable: MONGO_URI or MONGODB_URI');
+} else {
+  databaseReady = connectToMongo();
   databaseReady.catch(() => {});
 }
 
@@ -106,7 +127,13 @@ app.get('/', (req, res) => {
 });
 
 // Health check endpoint for Railway
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
+  try {
+    await connectToMongo();
+  } catch (_error) {
+    // Keep health response free of connection-string details; the sanitized
+    // host/database target and the actual Mongo error are in function logs.
+  }
   const ready = mongoose.connection.readyState === 1;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'healthy' : 'unhealthy',
@@ -121,7 +148,7 @@ app.get('/health', (req, res) => {
 // configured or cannot be reached.
 app.use('/api', async (req, res, next) => {
   try {
-    await databaseReady;
+    await connectToMongo();
     next();
   } catch (error) {
     res.status(503).json({
