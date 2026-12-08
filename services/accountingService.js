@@ -1,7 +1,7 @@
 const Account = require('../models/Account');
 const JournalEntry = require('../models/JournalEntry');
 const GeneralLedger = require('../models/GeneralLedger');
-const mongoose = require('mongoose');
+const { randomUUID } = require('node:crypto');
 const tenantContext = require('../utils/tenantContext');
 
 class AccountingService {
@@ -84,14 +84,15 @@ class AccountingService {
             // Assets & Expenses: Increase on Debit, Decrease on Credit
             // Liabilities, Equity, Income: Increase on Credit, Decrease on Debit
             const increaseOnDebit = ['Assets', 'Expenses'].includes(account.category);
-            
-            if (increaseOnDebit) {
-                account.balance += (entry.debit || 0);
-                account.balance -= (entry.credit || 0);
-            } else {
-                account.balance += (entry.credit || 0);
-                account.balance -= (entry.debit || 0);
-            }
+            const delta = increaseOnDebit
+                ? (entry.debit || 0) - (entry.credit || 0)
+                : (entry.credit || 0) - (entry.debit || 0);
+
+            // Apply the change inside the database so concurrent postings to the
+            // same account (for example a sale and its payment) cannot overwrite
+            // each other's balance.
+            const updated = await Account.findByIdAndUpdate(account._id, { $inc: { balance: delta } }, { new: true, session });
+            if (!updated) throw new Error(`Account not found: ${entry.accountId}`);
 
             const glEntry = new GeneralLedger({
                 accountId: account._id,
@@ -100,11 +101,10 @@ class AccountingService {
                 description: journalEntry.description,
                 debit: entry.debit || 0,
                 credit: entry.credit || 0,
-                runningBalance: account.balance
+                runningBalance: updated.balance
             });
 
             await glEntry.save({ session });
-            await account.save({ session });
         }
 
         return journalEntry;
@@ -444,7 +444,7 @@ class AccountingService {
             referenceType: 'ProductDeletionWriteOff',
             referenceId: product._id,
             userId,
-            idempotencyKey: `product:${product._id}:deletion-write-off:${new mongoose.Types.ObjectId()}`,
+            idempotencyKey: `product:${product._id}:deletion-write-off:${randomUUID()}`,
             entries: [
                 { accountId: writeOffAcc._id, debit: value },
                 { accountId: inventoryAcc._id, credit: value }
@@ -484,7 +484,7 @@ class AccountingService {
             referenceType: 'ProductInventoryAdjustment',
             referenceId: product._id,
             userId,
-            idempotencyKey: `product:${product._id}:inventory-adjustment:${new mongoose.Types.ObjectId()}`,
+            idempotencyKey: `product:${product._id}:inventory-adjustment:${randomUUID()}`,
             entries: delta > 0
                 ? [
                     { accountId: inventoryAcc._id, debit: amount },

@@ -1,16 +1,16 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const generalLedgerSchema = new mongoose.Schema({
-  accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', required: true },
-  journalEntryId: { type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry', required: true },
-  transactionDate: { type: Date, default: Date.now },
-  description: { type: String },
-  debit: { type: Number, default: 0 },
-  credit: { type: Number, default: 0 },
-  runningBalance: { type: Number, required: true },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('GeneralLedger', {
+  table: 'general_ledger_entries',
+  tenant: true,
+  fields: {
+    accountId: { type: 'uuid', required: true, ref: 'Account' },
+    journalEntryId: { type: 'uuid', required: true, ref: 'JournalEntry' },
+    transactionDate: { type: 'date', default: () => new Date() },
+    description: 'text',
+    debit: { type: 'number', default: 0 },
+    credit: { type: 'number', default: 0 },
+    runningBalance: { type: 'number', required: true },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-generalLedgerSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('GeneralLedger', generalLedgerSchema);

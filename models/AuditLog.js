@@ -1,16 +1,15 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const auditLogSchema = new mongoose.Schema({
-  actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
-  action: { type: String, required: true, immutable: true },
-  resource: { type: String, required: true, immutable: true },
-  resourceId: { type: String, immutable: true },
-  statusCode: { type: Number, required: true, immutable: true },
-  requestId: { type: String, immutable: true },
-  createdAt: { type: Date, default: Date.now, immutable: true }
-}, { versionKey: false });
-
-auditLogSchema.index({ tenantId: 1, createdAt: -1 });
-auditLogSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('AuditLog', auditLogSchema);
+module.exports = defineModel('AuditLog', {
+  table: 'audit_logs',
+  tenant: true,
+  fields: {
+    actorId: { type: 'uuid', required: true, ref: 'User' },
+    action: { type: 'text', required: true },
+    resource: { type: 'text', required: true },
+    resourceId: 'text',
+    statusCode: { type: 'int', required: true },
+    requestId: 'text',
+    createdAt: { type: 'date', default: () => new Date() }
+  }
+});

@@ -6,7 +6,8 @@ const Customer = require('../models/Customer');
 const customerController = require('./customerController');
 const AccountingService = require('../services/accountingService');
 const nodemailer = require('nodemailer');
-const mongoose = require('mongoose');
+const db = require('../db/pool');
+const { isUuid } = require('../db/orm');
 
 // Helper: send email invoice via Gmail SMTP with App Password
 async function sendInvoiceEmail(to, subject, htmlBody) {
@@ -507,31 +508,31 @@ exports.createSale = async (req, res) => {
     const integrationPromises = [];
 
     if (customerId) {
-      // 1. Record Sale (Debit)
-      integrationPromises.push(
-        customerController.updateCustomerLedger(
+      // The sale and its payment both read-modify-write the same customer row, so
+      // they run one after the other to keep the running balances correct.
+      integrationPromises.push((async () => {
+        // 1. Record Sale (Debit)
+        await customerController.updateCustomerLedger(
           customerId,
           netAmount,
           'Sale',
           sale._id,
           'Sale',
           `Sale Invoice #${String(sale._id).slice(-6)}`
-        )
-      );
+        );
 
-      // 2. Record Payment if any (Credit)
-      if (paidAmount > 0) {
-        integrationPromises.push(
-          customerController.updateCustomerLedger(
+        // 2. Record Payment if any (Credit)
+        if (paidAmount > 0) {
+          await customerController.updateCustomerLedger(
             customerId,
             Number(paidAmount),
             'Payment',
             sale._id,
             'Sale',
             `Payment for Invoice #${String(sale._id).slice(-6)}`
-          )
-        );
-      }
+          );
+        }
+      })());
     }
 
     // General Ledger Integration
@@ -975,7 +976,7 @@ exports.refundSale = async (req, res) => {
     if (!refundMethod) return res.status(400).json({ success: false, message: 'Select a valid refund method' });
     if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ success: false, message: 'No items specified for refund' });
 
-    session = await mongoose.startSession();
+    session = await db.startSession();
     let notFound = false;
     let forbidden = false;
     let validationMessage = '';
@@ -1051,7 +1052,7 @@ exports.refundSale = async (req, res) => {
       const productsToRestock = [];
       for (const refundItem of refundItems) {
         let product = null;
-        if (mongoose.isValidObjectId(refundItem.productId)) {
+        if (isUuid(refundItem.productId)) {
           product = await Product.findById(refundItem.productId).session(session);
         }
         if (!product && refundItem.SKU) {
@@ -1164,7 +1165,7 @@ exports.claimWarranty = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Enter the outside shop name' });
     }
 
-    session = await mongoose.startSession();
+    session = await db.startSession();
     let notFound = false;
     let forbidden = false;
     let validationMessage = '';
@@ -1216,7 +1217,7 @@ exports.claimWarranty = async (req, res) => {
 
         let product = null;
         const productId = requested.productId || original.productId;
-        if (productId && mongoose.isValidObjectId(productId)) {
+        if (productId && isUuid(String(productId))) {
           product = await Product.findById(productId).session(session);
         }
         if (!product && original.SKU) product = await Product.findOne({ SKU: original.SKU }).session(session);
@@ -1338,10 +1339,10 @@ exports.claimWarranty = async (req, res) => {
 exports.getRecentRefunds = async (req, res) => {
   try {
     const limit = Number(req.query.limit) || 10;
-    const filter = { refunds: { $exists: true, $not: { $size: 0 } } };
+    const filter = { $where: { sql: 'jsonb_array_length(refunds) > 0', params: [] } };
     if (req.user.role !== 'admin') filter.sellerId = req.user._id;
     const sales = await Sale.find(filter)
-      .sort({ 'refunds.0.createdAt': -1 })
+      .sortRaw("(refunds->0->>'createdAt')::timestamptz DESC NULLS LAST")
       .limit(limit)
       .lean();
     
@@ -1378,10 +1379,10 @@ exports.getRecentRefunds = async (req, res) => {
 exports.getRecentWarrantyClaims = async (req, res) => {
   try {
     const limit = Number(req.query.limit) || 10;
-    const filter = { warrantyClaims: { $exists: true, $not: { $size: 0 } } };
+    const filter = { $where: { sql: 'jsonb_array_length(warranty_claims) > 0', params: [] } };
     if (req.user.role !== 'admin') filter.sellerId = req.user._id;
     const sales = await Sale.find(filter)
-      .sort({ 'warrantyClaims.0.createdAt': -1 })
+      .sortRaw("(warranty_claims->0->>'createdAt')::timestamptz DESC NULLS LAST")
       .limit(limit)
       .lean();
     
@@ -1416,7 +1417,12 @@ exports.getRecentWarrantyClaims = async (req, res) => {
 // Admin product list uses this tenant-scoped view to show open warranty cases.
 exports.getPendingWarrantyClaims = async (req, res) => {
   try {
-    const sales = await Sale.find({ warrantyClaims: { $elemMatch: { status: 'pending' } } })
+    const sales = await Sale.find({
+      $where: {
+        sql: "EXISTS (SELECT 1 FROM jsonb_array_elements(warranty_claims) AS claim WHERE claim->>'status' = 'pending')",
+        params: []
+      }
+    })
       .select('_id invoiceNumber customerName warrantyClaims')
       .lean();
     const claims = [];
@@ -1574,7 +1580,7 @@ exports.getRefundsBySeller = async (req, res) => {
         // Add sale info to each refund
         sale.refunds.forEach(refund => {
           allRefunds.push({
-            ...refund.toObject(),
+            ...refund,
             saleId: sale._id,
             saleDate: sale.createdAt,
             customerName: sale.customerName,

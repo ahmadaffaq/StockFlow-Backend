@@ -1,106 +1,117 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const saleItemSchema = new mongoose.Schema({
-  productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
-  productName: String,
-  SKU: String,
-  quantity: { type: Number, required: true },
-  perPiecePrice: { type: Number, required: true },
-  unitCost: { type: Number, min: 0 },
-  costBasis: { type: String, enum: ['sale-time', 'backfill-current-cost'] },
-  discount: { type: Number, default: 0 },
-  subtotal: { type: Number, required: true }
-}, { _id: false });
+// Embedded arrays (items, refunds, warranty claims, payment parts) are stored as
+// JSONB on the sale row so a sale is still read and written as one unit.
+const saleItem = {
+  productId: { type: 'text', required: true },
+  productName: 'text',
+  SKU: 'text',
+  quantity: { type: 'number', required: true },
+  perPiecePrice: { type: 'number', required: true },
+  unitCost: { type: 'number', min: 0 },
+  costBasis: { type: 'text', enum: ['sale-time', 'backfill-current-cost'] },
+  discount: { type: 'number', default: 0 },
+  subtotal: { type: 'number', required: true }
+};
 
-const saleSchema = new mongoose.Schema({
-  sellerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  sellerName: String, // for ease of reporting/display
-  sellerAddress: { type: String, trim: true },
-  sellerPhone: { type: String, trim: true, maxlength: 40 },
-  businessName: { type: String, trim: true },
-  cashierName: String,
-  items: [saleItemSchema],
-  totalQuantity: { type: Number, required: true },
-  totalAmount: { type: Number, required: true },
-  discountTotal: { type: Number, default: 0 },
-  discountAmount: { type: Number, default: 0 },
-  netAmount: { type: Number, required: true },
-  accountingBaseAmount: { type: Number, min: 0 },
-  accountingRevision: { type: Number, default: 0 },
-  paymentStatus: { type: String, enum: ['Unpaid', 'Partial', 'Partial Paid', 'Paid', 'Credit'], default: 'Unpaid' },
-  paymentMethod: { type: String, enum: ['Cash', 'Jazzcash', 'Bank transfer', 'Easypaisa', 'Cheque'], default: 'Cash' },
-  paymentProofUrl: { type: String },
-  cashAmount: { type: Number, default: 0 },
-  changeAmount: { type: Number, default: 0 },
-  paidAmount: { type: Number, default: 0 },
-  invoiceNumber: { type: String },
-  customerName: { type: String },
-  customerContact: { type: String },
-  customerEmail: { type: String }, // new
-  customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
-  dueAmount: { type: Number, default: 0 },
+module.exports = defineModel('Sale', {
+  table: 'sales',
+  tenant: true,
+  fields: {
+    sellerId: { type: 'uuid', required: true, ref: 'User' },
+    sellerName: 'text',
+    sellerAddress: { type: 'text', trim: true },
+    sellerPhone: { type: 'text', trim: true, maxlength: 40 },
+    businessName: { type: 'text', trim: true },
+    cashierName: 'text',
+    items: { type: 'array', of: saleItem, default: () => [] },
+    totalQuantity: { type: 'number', required: true },
+    totalAmount: { type: 'number', required: true },
+    discountTotal: { type: 'number', default: 0 },
+    discountAmount: { type: 'number', default: 0 },
+    netAmount: { type: 'number', required: true },
+    accountingBaseAmount: { type: 'number', min: 0 },
+    accountingRevision: { type: 'int', default: 0 },
+    paymentStatus: { type: 'text', enum: ['Unpaid', 'Partial', 'Partial Paid', 'Paid', 'Credit'], default: 'Unpaid' },
+    paymentMethod: { type: 'text', enum: ['Cash', 'Jazzcash', 'Bank transfer', 'Easypaisa', 'Cheque'], default: 'Cash' },
+    paymentProofUrl: 'text',
+    cashAmount: { type: 'number', default: 0 },
+    changeAmount: { type: 'number', default: 0 },
+    paidAmount: { type: 'number', default: 0 },
+    invoiceNumber: 'text',
+    customerName: 'text',
+    customerContact: 'text',
+    customerEmail: 'text',
+    customerId: { type: 'uuid', ref: 'Customer' },
+    dueAmount: { type: 'number', default: 0 },
+    dueDate: 'date',
+    createdAt: { type: 'date', default: () => new Date() },
 
-  dueDate: { type: Date },
-
-  createdAt: { type: Date, default: Date.now },
-
-  // Email send tracking
-  emailStatus: { type: String, enum: ['pending','sent','failed'], default: 'pending' },
-  emailError: { type: String, default: '' },
-  emailMessageId: { type: String, default: '' }
-  ,
-  edited: { type: Boolean, default: false },
-  editedAt: { type: Date },
-  paymentParts: [{
-    amount: { type: Number, default: 0 },
-    date: { type: Date, default: Date.now }
-  }]
-  ,
-  refunds: [{
-    items: [{
-      productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
-      productName: String,
-      SKU: String,
-      quantity: { type: Number, default: 0 },
-      perPiecePrice: { type: Number, default: 0 },
-      unitCost: { type: Number, min: 0 }
-    }],
-    totalRefundQty: { type: Number, default: 0 },
-    totalRefundAmount: { type: Number, default: 0 },
-    settlementMethod: { type: String, enum: ['Cash', 'Bank', 'Customer Credit'], default: 'Customer Credit' },
-    creditAppliedToReceivable: { type: Number, default: 0 },
-    creditIssued: { type: Number, default: 0 },
-    refundedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    refundedByName: String,
-    refundedByRole: String,
-    reason: String,
-    createdAt: { type: Date, default: Date.now }
-  }],
-  warrantyClaims: [{
-    items: [{
-      productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
-      productName: String,
-      SKU: String,
-      quantity: { type: Number, default: 0 },
-      unitCost: { type: Number, min: 0 },
-      externalUnitCost: { type: Number, min: 0 },
-      resolvedQuantity: { type: Number, default: 0 }
-    }],
-    totalWarrantyQty: { type: Number, default: 0 },
-    claimedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    claimedByName: String,
-    claimedByRole: String,
-    reason: String,
-    expectedPickupAt: { type: Date },
-    status: { type: String, enum: ['pending', 'resolved'], default: 'pending' },
-    fulfillmentMethod: { type: String, enum: ['own-stock', 'wait-company', 'external-shop'], default: 'wait-company' },
-    customerFulfilled: { type: Boolean, default: false },
-    externalShopName: { type: String, trim: true, maxlength: 160 },
-    externalCost: { type: Number, min: 0, default: 0 },
-    createdAt: { type: Date, default: Date.now }
-  }]
+    // Email send tracking
+    // 'sent_to_admin' is written by the invoice-email flow when no customer email exists.
+    emailStatus: { type: 'text', enum: ['pending', 'sent', 'sent_to_admin', 'failed'], default: 'pending' },
+    emailError: { type: 'text', default: '' },
+    emailMessageId: { type: 'text', default: '' },
+    edited: { type: 'boolean', default: false },
+    editedAt: 'date',
+    paymentParts: {
+      type: 'array', subIds: true, default: () => [],
+      of: { amount: { type: 'number', default: 0 }, date: { type: 'date', default: () => new Date() } }
+    },
+    refunds: {
+      type: 'array', subIds: true, default: () => [],
+      of: {
+        items: {
+          type: 'array',
+          of: {
+            productId: 'text',
+            productName: 'text',
+            SKU: 'text',
+            quantity: { type: 'number', default: 0 },
+            perPiecePrice: { type: 'number', default: 0 },
+            unitCost: { type: 'number', min: 0 }
+          }
+        },
+        totalRefundQty: { type: 'number', default: 0 },
+        totalRefundAmount: { type: 'number', default: 0 },
+        settlementMethod: { type: 'text', enum: ['Cash', 'Bank', 'Customer Credit'], default: 'Customer Credit' },
+        creditAppliedToReceivable: { type: 'number', default: 0 },
+        creditIssued: { type: 'number', default: 0 },
+        refundedBy: 'text',
+        refundedByName: 'text',
+        refundedByRole: 'text',
+        reason: 'text',
+        createdAt: { type: 'date', default: () => new Date() }
+      }
+    },
+    warrantyClaims: {
+      type: 'array', subIds: true, default: () => [],
+      of: {
+        items: {
+          type: 'array',
+          of: {
+            productId: 'text',
+            productName: 'text',
+            SKU: 'text',
+            quantity: { type: 'number', default: 0 },
+            unitCost: { type: 'number', min: 0 },
+            externalUnitCost: { type: 'number', min: 0 },
+            resolvedQuantity: { type: 'number', default: 0 }
+          }
+        },
+        totalWarrantyQty: { type: 'number', default: 0 },
+        claimedBy: 'text',
+        claimedByName: 'text',
+        claimedByRole: 'text',
+        reason: 'text',
+        expectedPickupAt: 'date',
+        status: { type: 'text', enum: ['pending', 'resolved'], default: 'pending' },
+        fulfillmentMethod: { type: 'text', enum: ['own-stock', 'wait-company', 'external-shop'], default: 'wait-company' },
+        customerFulfilled: { type: 'boolean', default: false },
+        externalShopName: { type: 'text', trim: true, maxlength: 160 },
+        externalCost: { type: 'number', min: 0, default: 0 },
+        createdAt: { type: 'date', default: () => new Date() }
+      }
+    }
+  }
 });
-
-saleSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('Sale', saleSchema);

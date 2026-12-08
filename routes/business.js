@@ -1,5 +1,5 @@
 const express = require('express');
-const mongoose = require('mongoose');
+const db = require('../db/pool');
 const Business = require('../models/Business');
 const AuditLog = require('../models/AuditLog');
 const { auth, admin } = require('../middleware/auth');
@@ -97,7 +97,7 @@ router.delete('/account', admin, async (req, res) => {
     return res.status(502).json({ message: 'Could not remove all business uploads. No database records were deleted; check backend storage configuration and logs before retrying.' });
   }
 
-  const session = await mongoose.startSession();
+  const session = await db.startSession();
   try {
     await session.withTransaction(async () => {
       const tenantModels = [

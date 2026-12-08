@@ -1,8 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const mongoose = require('mongoose');
-const tenantContext = require('../utils/tenantContext');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { randomUUID } = require('node:crypto');
 const { admin } = require('../middleware/auth');
 const rateLimit = require('../middleware/rateLimit');
 const jwt = require('jsonwebtoken');
@@ -13,65 +11,6 @@ const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const { getRestoreConfig } = require('../scripts/restore');
-
-const schema = new mongoose.Schema({ name: String });
-schema.plugin(tenantIsolation);
-const ScopedRecord = mongoose.models.ScopedRecord || mongoose.model('ScopedRecord', schema);
-
-function runPre(query, hookName) {
-  return new Promise((resolve, reject) => {
-    query.model.schema.s.hooks.execPre(hookName, query, error => error ? reject(error) : resolve());
-  });
-}
-
-test('query filters are constrained to the active tenant', async () => {
-  const tenantId = new mongoose.Types.ObjectId();
-  const query = tenantContext.run({ tenantId }, () => ScopedRecord.find({ name: 'item' }));
-  await tenantContext.run({ tenantId }, () => runPre(query, 'find'));
-  const filter = query.getQuery();
-  assert.equal(filter.$and[0].name, 'item');
-  assert.equal(String(filter.$and[1].tenantId), String(tenantId));
-});
-
-test('scoped model queries fail closed without tenant context', async () => {
-  const query = ScopedRecord.find({});
-  await assert.rejects(runPre(query, 'find'), /Tenant context is required/);
-});
-
-test('updates cannot move records to a different tenant', async () => {
-  const tenantId = new mongoose.Types.ObjectId();
-  const query = tenantContext.run({ tenantId }, () => ScopedRecord.updateOne({}, { $set: { tenantId: new mongoose.Types.ObjectId(), name: 'updated' } }));
-  await tenantContext.run({ tenantId }, () => runPre(query, 'updateOne'));
-  assert.equal(String(query.getUpdate().$set.tenantId), String(tenantId));
-  assert.equal(String(query.getQuery().$and[1].tenantId), String(tenantId));
-});
-
-test('save rejects a record assigned to another tenant', async () => {
-  const activeTenant = new mongoose.Types.ObjectId();
-  const otherTenant = new mongoose.Types.ObjectId();
-  const doc = new ScopedRecord({ name: 'item', tenantId: otherTenant });
-  await assert.rejects(new Promise((resolve, reject) => {
-    tenantContext.run({ tenantId: activeTenant }, () => doc.$__schema.s.hooks.execPre('save', doc, error => error ? reject(error) : resolve()));
-  }), /another tenant/);
-});
-
-test('tenant context supplies tenantId before document validation', async () => {
-  const tenantId = new mongoose.Types.ObjectId();
-  const doc = new ScopedRecord({ name: 'new record' });
-  await tenantContext.run({ tenantId }, () => new Promise((resolve, reject) => {
-    doc.$__schema.s.hooks.execPre('validate', doc, error => error ? reject(error) : resolve());
-  }));
-  assert.equal(String(doc.tenantId), String(tenantId));
-});
-
-test('aggregation pipelines are constrained to the active tenant', async () => {
-  const tenantId = new mongoose.Types.ObjectId();
-  const aggregate = tenantContext.run({ tenantId }, () => ScopedRecord.aggregate([{ $group: { _id: '$name' } }]));
-  await tenantContext.run({ tenantId }, () => new Promise((resolve, reject) => {
-    aggregate._model.schema.s.hooks.execPre('aggregate', aggregate, error => error ? reject(error) : resolve());
-  }));
-  assert.equal(String(aggregate.pipeline()[0].$match.tenantId), String(tenantId));
-});
 
 test('admin authorization rejects staff and accepts tenant admins', async () => {
   const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
@@ -91,8 +30,8 @@ test('valid token user lookup bypasses tenant scoping only before tenant context
   const oldSecret = process.env.JWT_SECRET;
   const originalFindUser = User.findById;
   const originalFindBusiness = Business.findById;
-  const tenantId = new mongoose.Types.ObjectId();
-  const user = { _id: new mongoose.Types.ObjectId(), tenantId, passwordVersion: 0, role: 'admin' };
+  const tenantId = randomUUID();
+  const user = { _id: randomUUID(), tenantId, passwordVersion: 0, role: 'admin' };
   let skipTenantIsolation = false;
   process.env.JWT_SECRET = 'test-secret-for-auth-middleware';
   User.findById = () => ({
@@ -119,8 +58,8 @@ test('auth middleware accepts the HttpOnly session cookie', async () => {
   const oldSecret = process.env.JWT_SECRET;
   const originalFindUser = User.findById;
   const originalFindBusiness = Business.findById;
-  const tenantId = new mongoose.Types.ObjectId();
-  const user = { _id: new mongoose.Types.ObjectId(), tenantId, passwordVersion: 0, role: 'admin' };
+  const tenantId = randomUUID();
+  const user = { _id: randomUUID(), tenantId, passwordVersion: 0, role: 'admin' };
   process.env.JWT_SECRET = 'test-secret-for-cookie-auth';
   User.findById = () => ({ setOptions: () => Promise.resolve(user) });
   Business.findById = async () => ({ status: 'active' });
@@ -184,20 +123,17 @@ test('rate limiter returns 429 after the configured request budget', () => {
   assert.equal(second.nextCalled, false);
 });
 
-test('restore remaps the source archive into the explicitly confirmed test database', () => {
-  const archive = path.join(os.tmpdir(), `stockflow-${Date.now()}.archive.gz`);
+test('restore requires the target host to be explicitly confirmed and an existing archive', () => {
+  const archive = path.join(os.tmpdir(), `stockflow-${Date.now()}.dump`);
   fs.writeFileSync(archive, 'test');
+  const uri = 'postgresql://postgres:secret@db.example.supabase.co:5432/postgres';
   try {
-    const config = getRestoreConfig({
-      uri: 'mongodb://localhost:27017/Inventory_test', sourceDatabase: 'Inventory',
-      confirmedDatabase: 'Inventory_test', archive
-    });
-    assert.ok(config.args.includes('--nsFrom=Inventory.*'));
-    assert.ok(config.args.includes('--nsTo=Inventory_test.*'));
-    assert.throws(() => getRestoreConfig({
-      uri: 'mongodb://localhost:27017/Inventory', sourceDatabase: 'Inventory',
-      confirmedDatabase: 'Inventory', archive
-    }), /Source and target databases match/);
+    const config = getRestoreConfig({ uri, confirmedHost: 'db.example.supabase.co', archive });
+    assert.equal(config.targetHost, 'db.example.supabase.co');
+    assert.ok(config.args.includes('--clean') && config.args.includes('--if-exists'));
+    assert.ok(config.args.includes(`--dbname=${uri}`));
+    assert.throws(() => getRestoreConfig({ uri, confirmedHost: 'other-host.example.com', archive }), /RESTORE_CONFIRM_HOST/);
+    assert.throws(() => getRestoreConfig({ uri, confirmedHost: 'db.example.supabase.co', archive: `${archive}.missing` }), /existing archive/);
   } finally {
     fs.unlinkSync(archive);
   }

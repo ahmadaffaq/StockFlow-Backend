@@ -1,21 +1,16 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const accountSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  code: { type: String, required: true },
-  category: { 
-    type: String, 
-    enum: ['Assets', 'Liabilities', 'Income', 'Expenses', 'Equity'], 
-    required: true 
-  },
-  type: { type: String }, // e.g., 'Cash', 'Bank', 'Accounts Receivable', etc.
-  balance: { type: Number, default: 0 },
-  isSystemAccount: { type: Boolean, default: false }, // Prevent deletion of default accounts
-  description: { type: String },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('Account', {
+  table: 'accounts',
+  tenant: true,
+  fields: {
+    name: { type: 'text', required: true },
+    code: { type: 'text', required: true },
+    category: { type: 'text', enum: ['Assets', 'Liabilities', 'Income', 'Expenses', 'Equity'], required: true },
+    type: 'text', // e.g. Cash, Bank, Accounts Receivable
+    balance: { type: 'number', default: 0 },
+    isSystemAccount: { type: 'boolean', default: false }, // default accounts cannot be deleted
+    description: 'text',
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-accountSchema.index({ tenantId: 1, code: 1 }, { unique: true });
-accountSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('Account', accountSchema);

@@ -1,32 +1,34 @@
-const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-
-const userSchema = new mongoose.Schema({
-  username: { type: String, required: true, unique: true, trim: true, minlength: 3, maxlength: 80 },
-  password: { type: String, required: true },
-  role: { type: String, enum: ['admin', 'staff'], default: 'staff' },
-  shopName: { type: String },
-  sellingPoint: { type: String },
-  address: { type: String, trim: true, maxlength: 300 },
-  phone: { type: String, trim: true, maxlength: 40 },
-  productCategory: { type: String },
-  permissions: { type: mongoose.Schema.Types.Mixed, default: undefined },
-  passwordVersion: { type: Number, default: 0 },
-  email: { type: String, lowercase: true, trim: true, sparse: true, unique: true },
-  passwordResetTokenHash: { type: String, select: false },
-  passwordResetExpiresAt: { type: Date, select: false }
-}, { toJSON: { transform: (_doc, ret) => { delete ret.password; delete ret.__v; return ret; } } });
-
-userSchema.pre('save', async function() {
-  if (!this.isModified('password')) return;
-  this.password = await bcrypt.hash(this.password, 12);
+const User = defineModel('User', {
+  table: 'users',
+  tenant: true,
+  hooks: {
+    async beforeSave(doc) {
+      if (doc.isModified('password')) doc.password = await bcrypt.hash(doc.password, 12);
+    }
+  },
+  toJSON(ret) { delete ret.password; return ret; },
+  fields: {
+    username: { type: 'text', required: true, trim: true, minlength: 3, maxlength: 80 },
+    password: { type: 'text', required: true },
+    role: { type: 'text', enum: ['admin', 'staff'], default: 'staff' },
+    shopName: 'text',
+    sellingPoint: 'text',
+    address: { type: 'text', trim: true, maxlength: 300 },
+    phone: { type: 'text', trim: true, maxlength: 40 },
+    productCategory: 'text',
+    permissions: { type: 'json' },
+    passwordVersion: { type: 'int', default: 0 },
+    email: { type: 'text', lowercase: true, trim: true },
+    passwordResetTokenHash: { type: 'text', hidden: true },
+    passwordResetExpiresAt: { type: 'date', hidden: true }
+  }
 });
 
-userSchema.methods.comparePassword = function(candidate) {
+User.prototype.comparePassword = function comparePassword(candidate) {
   return bcrypt.compare(candidate, this.password);
 };
 
-userSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('User', userSchema);
+module.exports = User;

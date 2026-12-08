@@ -1,17 +1,14 @@
 const express = require('express');
-const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const { randomUUID } = require('node:crypto');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('./middleware/rateLimit');
 const auditLog = require('./middleware/auditLog');
-const getMongoUri = require('./utils/mongoUri');
-const describeMongoTarget = require('./utils/mongoTarget');
+const db = require('./db/pool');
 if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: true });
-// MongoDB Atlas' Vercel integration provisions MONGODB_URI; keep MONGO_URI
-// supported for existing deployments and local environment files.
-const mongoUri = getMongoUri();
+// Supabase Postgres connection string (the transaction-pooler string on serverless hosts).
+const databaseUrl = db.getDatabaseUrl();
 
 
 const path = require('path');
@@ -27,8 +24,8 @@ app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS || 1));
 if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
   throw new Error('JWT_SECRET must be set to a random value of at least 32 characters in production');
 }
-if (process.env.NODE_ENV === 'production' && !mongoUri) {
-  throw new Error('MONGO_URI or MONGODB_URI must be configured in production');
+if (process.env.NODE_ENV === 'production' && !databaseUrl) {
+  throw new Error('DATABASE_URL must be configured in production');
 }
 
 // Body parsing middleware with error handling
@@ -70,51 +67,35 @@ if (process.env.SERVE_LOCAL_UPLOADS === 'true') {
   app.use('/uploads', express.static(path.join(__dirname, uploadsPath)));
 }
 
-let databaseReady;
-mongoose.set('autoIndex', process.env.NODE_ENV !== 'production');
+const databaseTarget = db.describeTarget(databaseUrl);
+let databaseReady = null;
+let databaseChecked = false;
 
-const mongoVariableName = process.env.MONGO_URI ? 'MONGO_URI' : process.env.MONGODB_URI ? 'MONGODB_URI' : null;
-const mongoTarget = describeMongoTarget(mongoUri, process.env.MONGO_DB_NAME, mongoVariableName);
-
-async function connectToMongo() {
-  if (mongoose.connection.readyState === 1) return mongoose.connection;
+// Verify the database is reachable. A failed attempt is not cached, so a later
+// serverless invocation can retry after configuration or network fixes.
+function connectToDatabase() {
+  if (!databaseUrl) return Promise.reject(new Error('Missing required environment variable: DATABASE_URL'));
   if (databaseReady) return databaseReady;
-  if (!mongoUri) throw new Error('Missing required environment variable: MONGO_URI or MONGODB_URI');
-
-  console.log('Attempting to connect to MongoDB:', mongoTarget);
-  const options = {
-    serverSelectionTimeoutMS: 5000,
-    socketTimeoutMS: 45000,
-  };
-  if (process.env.MONGO_DB_NAME) options.dbName = process.env.MONGO_DB_NAME;
-
-  databaseReady = mongoose.connect(mongoUri, options)
+  if (!databaseChecked) console.log('Attempting to connect to Postgres:', databaseTarget);
+  databaseReady = db.ping()
     .then(() => {
-      console.log('MongoDB connected successfully:', mongoTarget);
-      return mongoose.connection;
+      if (!databaseChecked) console.log('Postgres connected successfully:', databaseTarget);
+      databaseChecked = true;
+      return true;
     })
     .catch(err => {
-      // A failed initial connection is not retried by Mongoose. Clear the cached
-      // promise so a later Vercel invocation can retry after configuration/network fixes.
       databaseReady = null;
-      console.error('MongoDB connection error:', err.message);
+      console.error('Postgres connection error:', err.message);
       throw err;
     });
   return databaseReady;
 }
 
-mongoose.connection.on('disconnected', () => {
-  databaseReady = null;
-  console.warn('MongoDB disconnected; the next API request will retry the connection');
-});
-
-if (!mongoUri) {
-  console.error('Missing required environment variable: MONGO_URI or MONGODB_URI');
+if (!databaseUrl) {
+  console.error('Missing required environment variable: DATABASE_URL');
 } else {
-  databaseReady = connectToMongo();
-  databaseReady.catch(() => {});
+  connectToDatabase().catch(() => {});
 }
-
 
 // basic root endpoint for health-checks / info
 app.get('/', (req, res) => {
@@ -128,27 +109,27 @@ app.get('/', (req, res) => {
 
 // Health check endpoint for Railway
 app.get('/health', async (req, res) => {
+  let ready = false;
   try {
-    await connectToMongo();
+    ready = await db.ping();
   } catch (_error) {
     // Keep health response free of connection-string details; the sanitized
-    // host/database target and the actual Mongo error are in function logs.
+    // host/database target and the actual Postgres error are in function logs.
   }
-  const ready = mongoose.connection.readyState === 1;
   res.status(ready ? 200 : 503).json({
     status: ready ? 'healthy' : 'unhealthy',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
-    mongodb: ready ? 'connected' : 'disconnected'
+    database: ready ? 'connected' : 'disconnected'
   });
 });
 
 // Vercel invokes the exported app per request. Wait for the shared connection
-// attempt rather than terminating the serverless runtime when MongoDB is not
+// attempt rather than terminating the serverless runtime when the database is not
 // configured or cannot be reached.
 app.use('/api', async (req, res, next) => {
   try {
-    await connectToMongo();
+    await connectToDatabase();
     next();
   } catch (error) {
     res.status(503).json({
@@ -191,10 +172,11 @@ app.use((req, res) => {
 
 // Global error handler
 app.use((err, req, res, next) => {
+  // The data layer reports Postgres unique violations (23505) as code 11000.
   if (err.code === 11000) {
     console.error('Duplicate key error:', {
       keyPattern: err.keyPattern,
-      index: err.message.match(/index: ([^ ]+)/)?.[1],
+      constraint: err.constraint,
       requestId: req.id
     });
     return res.status(409).json({
@@ -217,8 +199,8 @@ const PORT = process.env.PORT || 5000;
 if (require.main === module) {
   console.log(`Starting server on port ${PORT}...`);
   app.listen(PORT, () => {
-    console.log(`✅ Server running successfully on port ${PORT}`);
-    console.log(`📡 Health check available at: http://localhost:${PORT}/health`);
+    console.log(`âœ… Server running successfully on port ${PORT}`);
+    console.log(`ðŸ“¡ Health check available at: http://localhost:${PORT}/health`);
   });
 }
 

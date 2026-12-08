@@ -1,5 +1,5 @@
 if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: true });
-const mongoose = require('mongoose');
+const db = require('../db/pool');
 const Sale = require('../models/Sale');
 const Product = require('../models/Product');
 const Account = require('../models/Account');
@@ -127,10 +127,10 @@ async function processTenant(tenantId, totals) {
 }
 
 async function main() {
-  if (!process.env.MONGO_URI) throw new Error('MONGO_URI is required');
-  await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 5000 });
+  if (!db.getDatabaseUrl()) throw new Error('DATABASE_URL is required');
+  await db.ping();
   try {
-    const tenants = await Sale.collection.distinct('tenantId');
+    const tenants = await Sale.distinct('tenantId').setOptions({ skipTenantIsolation: true });
     const totals = {
       salesScanned: 0, salesNeedingPosting: 0, salesMissingCost: 0,
       salesUsingCurrentCost: 0, refundsToPost: 0, refundsPosted: 0, refundsMissingCost: 0,
@@ -141,7 +141,7 @@ async function main() {
     console.log(JSON.stringify({ mode: apply ? 'APPLY' : 'DRY RUN', ...totals }, null, 2));
     if (!apply) console.log('No data was changed. Review the counts, back up the database, then rerun with --apply.');
   } finally {
-    await mongoose.disconnect();
+    await db.close();
   }
 }
 
