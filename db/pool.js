@@ -44,13 +44,26 @@ function sslOptions(url, env = process.env) {
   return { rejectUnauthorized: true };
 }
 
+// SSL query parameters in the URL (e.g. ?sslmode=require) are parsed by `pg` and
+// override the `ssl` option below, turning on strict certificate verification that
+// fails against Supabase's chain. Strip them so sslOptions() alone decides.
+function stripSslParams(url) {
+  try {
+    const parsed = new URL(url);
+    ['sslmode', 'ssl', 'sslrootcert', 'sslcert', 'sslkey', 'sslnegotiation'].forEach(key => parsed.searchParams.delete(key));
+    return parsed.toString();
+  } catch (_error) {
+    return url;
+  }
+}
+
 function getPool() {
   if (backend) return backend;
   if (pool) return pool;
   const connectionString = getDatabaseUrl();
   if (!connectionString) throw new Error('Missing required environment variable: DATABASE_URL');
   pool = new Pool({
-    connectionString,
+    connectionString: stripSslParams(connectionString),
     ssl: sslOptions(connectionString),
     max: Number(process.env.DATABASE_POOL_MAX) || 5,
     idleTimeoutMillis: 10000,
