@@ -110,18 +110,26 @@ app.get('/', (req, res) => {
 // Health check endpoint for Railway
 app.get('/health', async (req, res) => {
   let ready = false;
+  let failure = null;
   try {
     ready = await db.ping();
-  } catch (_error) {
+  } catch (error) {
     // Keep health response free of connection-string details; the sanitized
     // host/database target and the actual Postgres error are in function logs.
+    failure = error;
   }
-  res.status(ready ? 200 : 503).json({
+  const body = {
     status: ready ? 'healthy' : 'unhealthy',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     database: ready ? 'connected' : 'disconnected'
-  });
+  };
+  // Temporary diagnostics: set HEALTH_DEBUG=true to see why the database is
+  // unreachable. Remove the variable once fixed.
+  if (failure && process.env.HEALTH_DEBUG === 'true') {
+    body.debug = { code: failure.code, message: failure.message, target: databaseTarget };
+  }
+  res.status(ready ? 200 : 503).json(body);
 });
 
 // Vercel invokes the exported app per request. Wait for the shared connection
