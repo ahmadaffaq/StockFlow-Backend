@@ -7,10 +7,10 @@
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js",
+    "start": "node init && node server.js",
+    "dev": "node init && nodemon server.js",
     "install:production": "npm ci --omit=dev",
-    "build": "echo 'No build step required'",
+    "build": "node init && echo 'No build step required'",
     "test": "node --test test/*.test.js",
     "db:backup": "node scripts/backup.js",
     "db:restore": "node scripts/restore.js",
