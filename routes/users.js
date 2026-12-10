@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
-const { auth, admin } = require('../middleware/auth');
+const { auth, admin, requireFeature } = require('../middleware/auth');
+const { staffLimit } = require('../middleware/limits');
 const tenantScope = require('../middleware/tenant');
 router.use(auth, tenantScope);
 
@@ -15,7 +16,7 @@ router.get('/sellers', auth, admin, async (req, res) => {
   }
 });
 
-router.post('/staff', auth, admin, async (req, res) => {
+router.post('/staff', auth, admin, requireFeature('staff'), staffLimit, async (req, res) => {
   try {
     const { username, password, email, shopName, sellingPoint, address, phone, productCategory } = req.body;
     if (!username || typeof password !== 'string' || password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
@@ -34,7 +35,7 @@ router.post('/staff', auth, admin, async (req, res) => {
 });
 
 
-router.put('/:id/permissions', admin, async (req, res) => {
+router.put('/:id/permissions', admin, requireFeature('staff'), async (req, res) => {
   try {
     const allowedModules = ['sales', 'customers', 'customerLedger', 'products', 'refunds', 'warrantyClaims'];
     const allowedActions = ['read', 'create', 'update', 'delete'];
