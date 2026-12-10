@@ -16,7 +16,14 @@ const resetLimiter = rateLimit({ windowMs: authWindowMs, max: Number(process.env
 router.post('/login', loginLimiter, login);
 router.post('/logout', logout);
 // Restore the current user's session after a page refresh using the HttpOnly cookie.
-router.get('/session', auth, (req, res) => {
+// With no session cookie or token at all, answer "nobody signed in" normally
+// rather than 401, so every visit to the sign-in page doesn't log an error.
+// An expired or invalid session still gets 401 from auth.
+const noCredentials = (req, res, next) => {
+	if (!req.cookies?.stockflow_token && !(req.header('Authorization') || '').startsWith('Bearer ')) return res.json({ user: null });
+	next();
+};
+router.get('/session', noCredentials, auth, (req, res) => {
 	res.json({ user: {
 		id: String(req.user._id),
 		username: req.user.username,

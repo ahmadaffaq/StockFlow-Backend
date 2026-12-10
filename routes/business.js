@@ -18,13 +18,23 @@ const Sale = require('../models/Sale');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 
+const { publicSubscription } = require('../services/subscription');
+
 const router = express.Router();
+
+// The business's own profile plus its plan, modules and limits (read-only here;
+// only the platform owner can change the subscription).
+const profileResponse = business => ({
+  id: business._id, name: business.name, email: business.email, phone: business.phone,
+  address: business.address, website: business.website, currency: business.currency,
+  subscription: publicSubscription(business),
+});
 router.use(auth, tenantScope);
 
 router.get('/profile', async (req, res) => {
   const business = await Business.findById(req.user.tenantId).lean();
   if (!business) return res.status(404).json({ message: 'Business not found' });
-  res.json({ id: business._id, name: business.name, email: business.email, phone: business.phone, address: business.address, website: business.website, currency: business.currency });
+  res.json(profileResponse(business));
 });
 
 router.put('/profile', admin, async (req, res) => {
@@ -40,7 +50,7 @@ router.put('/profile', admin, async (req, res) => {
   }
   const business = await Business.findByIdAndUpdate(req.user.tenantId, { $set: updates }, { new: true, runValidators: true });
   if (!business) return res.status(404).json({ message: 'Business not found' });
-  res.json({ id: business._id, name: business.name, email: business.email, phone: business.phone, address: business.address, website: business.website, currency: business.currency });
+  res.json(profileResponse(business));
 });
 
 

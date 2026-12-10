@@ -152,7 +152,8 @@ app.use('/api', auditLog);
 app.use('/api', (req, res, next) => {
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
   const origin = req.get('Origin');
-  const cookieAuth = Boolean(req.cookies?.stockflow_token) && !req.header('Authorization');
+  // Cookie sessions (business or platform) must come from an allowed origin.
+  const cookieAuth = Boolean(req.cookies?.stockflow_token || req.cookies?.stockflow_platform_token) && !req.header('Authorization');
   if (mutating && origin && !allowedOrigins.includes(origin)) {
     return res.status(403).json({ message: 'Request origin is not allowed' });
   }
@@ -172,6 +173,8 @@ app.use('/api/vendors', require('./routes/vendors'));
 app.use('/api/sales', require('./routes/sales'));
 app.use('/api/customers', require('./routes/customerRoutes'));
 app.use('/api/accounting', require('./routes/glRoutes'));
+// Platform (SaaS owner) dashboard: every business, plans, modules and limits.
+app.use('/api/platform', require('./routes/platform'));
 
 // 404 handler - must be after all other routes
 app.use((req, res) => {
@@ -206,9 +209,17 @@ const PORT = process.env.PORT || 5000;
 // must not create its own listener there.
 if (require.main === module) {
   console.log(`Starting server on port ${PORT}...`);
-  app.listen(PORT, () => {
-    console.log(`âœ… Server running successfully on port ${PORT}`);
-    console.log(`ðŸ“¡ Health check available at: http://localhost:${PORT}/health`);
+  // Express 5 passes a startup error (e.g. port in use) to this callback.
+  app.listen(PORT, (error) => {
+    if (error) {
+      console.error(error.code === 'EADDRINUSE'
+        ? `Port ${PORT} is already in use by another program. Stop the other server (or set PORT) and start again.`
+        : `Server could not start: ${error.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Server running on port ${PORT}`);
+    console.log(`Health check: http://localhost:${PORT}/health`);
   });
 }
 

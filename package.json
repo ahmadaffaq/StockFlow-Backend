@@ -17,7 +17,8 @@
     "db:backfill-sales": "node scripts/backfill-sale-accounting.js",
     "db:migrate": "node scripts/migrate.js",
     "db:import-mongo": "node scripts/import-from-mongo.js",
-    "postinstall": "echo 'Installation completed'"
+    "postinstall": "echo 'Installation completed'",
+    "platform:create-owner": "node scripts/create-platform-owner.js"
   },
   "dependencies": {
     "axios": "^1.11.0",

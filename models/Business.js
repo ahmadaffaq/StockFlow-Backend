@@ -18,7 +18,16 @@ module.exports = defineModel('Business', {
     website: { type: 'text', trim: true },
     currency: { type: 'text', default: 'PKR' },
     ownerId: { type: 'uuid', ref: 'User' },
-    status: { type: 'text', enum: ['active', 'suspended'], default: 'active' },
+    status: { type: 'text', enum: ['active', 'trial', 'suspended', 'cancelled'], default: 'active' },
+    // Subscription and access, managed from the platform owner dashboard
+    // (services/subscription.js holds the rules).
+    plan: { type: 'text', default: 'trial' },
+    features: { type: 'json', default: {} },
+    limits: { type: 'json', default: {} },
+    subscriptionEndsAt: { type: 'date' },
+    suspendedReason: { type: 'text' },
+    suspendedAt: { type: 'date' },
+    platformNotes: { type: 'text', hidden: true },
     createdAt: { type: 'date', default: () => new Date() }
   }
 });
