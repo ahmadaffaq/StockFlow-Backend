@@ -17,7 +17,8 @@ test('connection string resolution prefers DATABASE_URL and accepts Supabase ali
 });
 
 test('TLS is on for hosted databases and off for localhost unless overridden', () => {
-  assert.deepEqual(db.sslOptions('postgresql://u:p@db.abc.supabase.co:5432/postgres', {}), { rejectUnauthorized: false });
+  assert.deepEqual(db.sslOptions('postgresql://u:p@db.abc.supabase.co:5432/postgres', {}), { rejectUnauthorized: true });
+  assert.deepEqual(db.sslOptions('postgresql://u:p@db.abc.supabase.co:5432/postgres', { DATABASE_SSL: 'no-verify' }), { rejectUnauthorized: false });
   assert.equal(db.sslOptions('postgresql://u:p@localhost:5432/postgres', {}), false);
   assert.equal(db.sslOptions('postgresql://u:p@db.abc.supabase.co:5432/postgres', { DATABASE_SSL: 'disable' }), false);
   const verified = db.sslOptions('postgresql://u:p@db.abc.supabase.co:5432/postgres', { DATABASE_SSL_CA: 'PEM' });

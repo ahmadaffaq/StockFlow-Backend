@@ -35,11 +35,13 @@ function sslOptions(url, env = process.env) {
   let host = '';
   try { host = new URL(url).hostname; } catch (_error) { /* fall through */ }
   if (!mode && (host === 'localhost' || host === '127.0.0.1' || host === '::1')) return false;
-  // Supabase's certificate chain is not in Node's default store. Provide
-  // DATABASE_SSL_CA (PEM contents) to verify it; otherwise the connection is
-  // encrypted but not identity-verified.
+  // Certificates are verified by default. Supabase's chain is not in Node's
+  // default store, so set DATABASE_SSL_CA (PEM contents of the CA downloaded from
+  // Project Settings > Database > SSL Configuration). Skipping verification is an
+  // explicit opt-out: DATABASE_SSL=no-verify (encrypted, but not identity-checked).
+  if (mode === 'no-verify') return { rejectUnauthorized: false };
   if (env.DATABASE_SSL_CA) return { ca: env.DATABASE_SSL_CA.replace(/\\n/g, '\n'), rejectUnauthorized: true };
-  return { rejectUnauthorized: false };
+  return { rejectUnauthorized: true };
 }
 
 function getPool() {

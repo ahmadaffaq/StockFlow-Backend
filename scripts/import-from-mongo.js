@@ -7,6 +7,8 @@ if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: tru
 // Options
 //   --skip-orphans   drop rows whose foreign keys point at records that no longer exist
 //   --mongo-db NAME  database name when it is not part of MONGO_URI
+//   --default-business ID  assign rows with no tenantId (data from before multi-tenancy)
+//                    to this business (its _id in the MongoDB `businesses` collection)
 //
 // Needs MONGO_URI (source) and DATABASE_URL (target). The target tables must be empty.
 const { MongoClient } = require('mongodb');
@@ -17,6 +19,7 @@ const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const skipOrphans = args.includes('--skip-orphans');
 const mongoDbName = args.includes('--mongo-db') ? args[args.indexOf('--mongo-db') + 1] : process.env.MONGO_DB_NAME;
+const defaultTenantId = args.includes('--default-business') ? args[args.indexOf('--default-business') + 1] : process.env.IMPORT_DEFAULT_BUSINESS_ID;
 
 function printTarget(label, target) {
   console.log(`${label}: ${target.host || '(unset)'}${target.database ? ` / ${target.database}` : ''}`);
@@ -45,7 +48,7 @@ async function main() {
       const raw = available.has(collection) ? await source.collection(collection).find({}).toArray() : [];
       const docs = [];
       for (const document of raw) {
-        const data = transformDocument(Model, document);
+        const data = transformDocument(Model, document, { defaultTenantId });
         const doc = new Model(data);
         try {
           await doc.validate();

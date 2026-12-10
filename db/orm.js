@@ -80,6 +80,7 @@ function castScalar(spec, value, path) {
       throw new CastError(`Cast to Boolean failed for value "${value}" at path "${path}"`, path);
     }
     case 'date': {
+      if (typeof value === 'string' && value.trim() === '') return null;
       const date = value instanceof Date ? value : new Date(value);
       if (Number.isNaN(date.getTime())) throw new CastError(`Cast to date failed for value "${value}" at path "${path}"`, path);
       return date;
@@ -104,13 +105,20 @@ function castSubdocument(fields, source, { subIds, path }) {
   return result;
 }
 
+// A null (or blank-string) value for a NOT NULL column that has a default falls
+// back to that default instead of writing an explicit NULL.
+const nullToDefault = (spec, value) => (
+  value === null && !spec.nullable && !spec.required && 'default' in spec ? defaultFor(spec) : value
+);
+
 function castField(spec, value, path) {
-  if (value === undefined || value === null) return value;
+  if (value === undefined) return value;
+  if (value === null) return nullToDefault(spec, value);
   if (spec.type === 'array') {
     const list = Array.isArray(value) ? value : [value];
     return spec.of ? list.map(item => castSubdocument(spec.of, item, { subIds: spec.subIds, path })) : list;
   }
-  return castScalar(spec, value, path);
+  return nullToDefault(spec, castScalar(spec, value, path));
 }
 
 function validateValue(spec, value, path, errors) {
@@ -522,17 +530,17 @@ class Query {
     let previous = null;
     let runnerSession = this._session;
     let ownSession = null;
-    if (returning && !returnNew) {
-      // Mongo returns the pre-update document by default; capture it under a row lock.
-      if (!runnerSession?.client) {
-        ownSession = await db.startSession();
-        await ownSession.startTransaction();
-        runnerSession = ownSession;
-      }
-      previous = await new Query(model, 'findOne', this.filter).setOptions(this.options).select(this._select).session(runnerSession);
-    }
 
     try {
+      if (returning && !returnNew) {
+        // Mongo returns the pre-update document by default; capture it under a row lock.
+        if (!runnerSession?.client) {
+          ownSession = await db.startSession();
+          await ownSession.startTransaction();
+          runnerSession = ownSession;
+        }
+        previous = await new Query(model, 'findOne', this.filter).setOptions(this.options).select(this._select).session(runnerSession);
+      }
       let result = { rows: [], rowCount: 0 };
       if (assignments.length) {
         let where;
@@ -566,7 +574,11 @@ class Query {
       } else {
         outcome = { acknowledged: true, matchedCount: result.rowCount, modifiedCount: result.rowCount, upsertedCount: 0 };
         if (!result.rowCount && upsert) {
-          await model.create({ ...set, ...(update.$setOnInsert || {}) }, { session: runnerSession });
+          const equality = {};
+          for (const [key, value] of Object.entries(this.filter)) {
+            if (!key.startsWith('$') && !isOperatorObject(value)) equality[key] = value;
+          }
+          await model.create({ ...equality, ...set, ...(update.$setOnInsert || {}) }, { session: runnerSession });
           outcome.upsertedCount = 1;
         }
       }

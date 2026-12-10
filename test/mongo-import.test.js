@@ -106,3 +106,11 @@ test('converted data imports into the Supabase schema without re-hashing passwor
     await testDb.close();
   }
 });
+
+test('idempotency keys follow the id mapping and tenantless legacy rows get the default business', () => {
+  const { mapIdsInText } = require('../scripts/lib/mongoImport');
+  const hex = '65a1b2c3d4e5f6a7b8c9d0e1';
+  assert.equal(mapIdsInText(`sale:${hex}:revenue`), `sale:${mapId(hex)}:revenue`);
+  const data = transformDocument(Sale, { _id: hex }, { defaultTenantId: '65a1b2c3d4e5f6a7b8c9d0ff' });
+  assert.equal(data.tenantId, mapId('65a1b2c3d4e5f6a7b8c9d0ff'));
+});

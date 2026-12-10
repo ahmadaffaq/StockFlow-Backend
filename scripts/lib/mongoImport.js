@@ -81,12 +81,19 @@ function deepMap(value, key) {
 }
 
 // Converts one MongoDB document into the plain data a model constructor expects.
-function transformDocument(Model, raw) {
+// Ids are embedded in journal idempotency keys (e.g. `sale:<ObjectId>:revenue`).
+// They must follow the id mapping, or later edits/refunds will not find the entry.
+const mapIdsInText = text => text.replace(/\b[0-9a-f]{24}\b/gi, hex => mapId(hex));
+
+// `defaultTenantId` assigns legacy rows that predate multi-tenancy to one business.
+function transformDocument(Model, raw, { defaultTenantId } = {}) {
   const data = { _id: mapId(raw._id) };
+  if (Model.tenant && defaultTenantId && (raw.tenantId === undefined || raw.tenantId === null)) data.tenantId = mapId(defaultTenantId);
   for (const [name, spec] of Model.fields) {
     let value = raw[name];
     if (value === undefined || value === null) continue;
-    if (spec.type === 'uuid') value = mapId(value);
+    if (name === 'idempotencyKey' && typeof value === 'string') value = mapIdsInText(value);
+    else if (spec.type === 'uuid') value = mapId(value);
     else if (spec.type === 'text' && TEXT_ID_FIELDS.has(name)) value = typeof value === 'string' && OBJECT_ID_HEX.test(value) ? mapId(value) : deepMap(value, name);
     else if (spec.type === 'array' || spec.type === 'json') value = deepMap(value, name);
     else value = deepMap(value, name);
@@ -110,4 +117,4 @@ function findOrphans(idsByCollection, rowsByCollection) {
   return orphans;
 }
 
-module.exports = { IMPORT_PLAN, FOREIGN_KEYS, mapId, deepMap, transformDocument, findOrphans, isObjectIdLike };
+module.exports = { mapIdsInText, IMPORT_PLAN, FOREIGN_KEYS, mapId, deepMap, transformDocument, findOrphans, isObjectIdLike };

@@ -128,12 +128,15 @@ test('restore requires the target host to be explicitly confirmed and an existin
   fs.writeFileSync(archive, 'test');
   const uri = 'postgresql://postgres:secret@db.example.supabase.co:5432/postgres';
   try {
-    const config = getRestoreConfig({ uri, confirmedHost: 'db.example.supabase.co', archive });
+    const ok = { uri, confirmedHost: 'db.example.supabase.co', confirmedDatabase: 'postgres', confirmedUser: 'postgres', archive };
+    const config = getRestoreConfig(ok);
     assert.equal(config.targetHost, 'db.example.supabase.co');
     assert.ok(config.args.includes('--clean') && config.args.includes('--if-exists'));
     assert.ok(config.args.includes(`--dbname=${uri}`));
-    assert.throws(() => getRestoreConfig({ uri, confirmedHost: 'other-host.example.com', archive }), /RESTORE_CONFIRM_HOST/);
-    assert.throws(() => getRestoreConfig({ uri, confirmedHost: 'db.example.supabase.co', archive: `${archive}.missing` }), /existing archive/);
+    assert.throws(() => getRestoreConfig({ ...ok, confirmedHost: 'other-host.example.com' }), /RESTORE_CONFIRM_HOST/);
+    assert.throws(() => getRestoreConfig({ ...ok, confirmedDatabase: 'staging' }), /RESTORE_CONFIRM_DATABASE/);
+    assert.throws(() => getRestoreConfig({ ...ok, confirmedUser: 'postgres.otherproject' }), /RESTORE_CONFIRM_USER/);
+    assert.throws(() => getRestoreConfig({ ...ok, archive: `${archive}.missing` }), /existing archive/);
   } finally {
     fs.unlinkSync(archive);
   }

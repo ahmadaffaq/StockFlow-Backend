@@ -29,7 +29,7 @@ Supabase takes daily backups on paid plans (and offers point-in-time recovery as
 ## Restore drill
 
 1. Create an isolated staging Supabase project and set `DATABASE_URL` to its direct/session connection string.
-2. Set `RESTORE_CONFIRM_HOST` to that project's database host, then run `npm run db:restore -- <archive-path>`. The restore refuses to run unless the confirmed host matches the target exactly.
+2. Set `RESTORE_CONFIRM_HOST`, `RESTORE_CONFIRM_DATABASE` and `RESTORE_CONFIRM_USER` to that project's database host, database name and user (for Supabase poolers the user is `postgres.<project-ref>`; the host alone is shared by many projects), then run `npm run db:restore -- <archive-path>`. The restore refuses to run unless the confirmed host, database and user all match the target exactly.
 3. Verify tenant counts, sign-in, inventory, sales, customer balances, and financial reports; record recovery time and data-loss window.
 4. Only run a production restore under the incident runbook and after taking a fresh backup. Restore uses `--clean` and drops and recreates the tables in the target database.
 
