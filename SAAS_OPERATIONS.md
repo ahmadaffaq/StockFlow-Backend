@@ -55,3 +55,19 @@ npm run db:backfill-sales -- --apply
 ```
 
 The posting keys make reruns safe from duplicate entries. Recheck the P&L against Sales Revenue, COGS, Inventory, Cash/Bank, and Accounts Receivable ledger activity. Restart the backend after the migration; no frontend rebuild is needed for the added optional `refundMethod` field.
+
+## Platform owner console (`/platform`)
+
+The SaaS owner manages every business from `<frontend URL>/platform`: plans, trial/subscription end dates, usage limits, which modules each business's admin dashboard has, suspension, user password resets, private notes, the platform team, and an activity log. Business accounts can never sign in there, and platform accounts can never use business routes.
+
+Setup, once per environment:
+
+1. Apply the migration `supabase/migrations/20261210000000_platform_owner.sql` (`npm run db:migrate`). It is additive: existing businesses get the "standard" plan, every module on, no limits and no end date, so nothing changes for them.
+2. Create the first owner (there is no web signup for this):
+   `npm run platform:create-owner -- --username <name> --email <email>`
+   It prints a generated password once, or uses `PLATFORM_OWNER_PASSWORD` if set. Add `--reset-password` to reset an existing owner.
+3. Optional settings:
+   - `PLATFORM_JWT_SECRET`: separate signing key for console sessions (otherwise derived from `JWT_SECRET`).
+   - `TRIAL_DAYS`: when greater than 0, new signups start a time-limited trial that ends after that many days. Unset or 0 means new businesses start on the trial plan with no end date.
+
+Rules live in `services/subscription.js` (plans, modules, limit presets) and are enforced by the API: suspended, closed or expired businesses are refused at login and on every request; a switched-off module returns `403 FEATURE_DISABLED`; limits return `403 PLAN_LIMIT_REACHED` when creating staff or products.

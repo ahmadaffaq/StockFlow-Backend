@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const saleController = require('../controllers/saleController');
-const { auth, admin } = require('../middleware/auth');
+const { auth, admin, requireFeature } = require('../middleware/auth');
 const tenantScope = require('../middleware/tenant');
 const permission = require('../middleware/permissions');
 router.use(auth, tenantScope);
@@ -15,10 +15,10 @@ router.get('/', auth, permission('sales', 'read', [['customerLedger', 'read'], [
 router.post('/:id/resend-email', auth, admin, saleController.resendEmail);
 
 // Refund items for a sale
-router.post('/:id/refund', auth, permission('refunds', 'create', [['refunds', 'update']]), saleController.refundSale);
+router.post('/:id/refund', auth, requireFeature('refunds'), permission('refunds', 'create', [['refunds', 'update']]), saleController.refundSale);
 
 // Warranty claim for items in a sale
-router.post('/:id/warranty-claim', auth, permission('warrantyClaims', 'create', [['warrantyClaims', 'update']]), saleController.claimWarranty);
+router.post('/:id/warranty-claim', auth, requireFeature('refunds'), permission('warrantyClaims', 'create', [['warrantyClaims', 'update']]), saleController.claimWarranty);
 
 // Get recent refunds (for notifications)
 router.get('/refunds/recent', auth, saleController.getRecentRefunds);

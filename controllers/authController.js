@@ -7,6 +7,13 @@ const AccountingService = require('../services/accountingService');
 const nodemailer = require('nodemailer');
 const AuditLog = require('../models/AuditLog');
 const { setAuthCookie, clearAuthCookie } = require('../utils/authCookie');
+const { accessState, newBusinessDefaults } = require('../services/subscription');
+
+// Currency chosen at signup: a 3-letter ISO code, otherwise the default.
+const signupCurrency = value => {
+  const code = String(value || '').trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : 'PKR';
+};
 
 
 exports.login = async (req, res) => {
@@ -18,6 +25,9 @@ exports.login = async (req, res) => {
   if (!user || !(await user.comparePassword(password))) {
     return res.status(400).json({ message: 'Invalid credentials' });
   }
+  // Tell the user why a suspended, closed or expired business cannot sign in.
+  const access = accessState(await Business.findById(user.tenantId));
+  if (!access.allowed) return res.status(403).json({ message: access.message, code: access.code });
   const token = jwt.sign({ id: user._id, role: user.role, passwordVersion: user.passwordVersion || 0 }, process.env.JWT_SECRET, { expiresIn: '1d' });
   setAuthCookie(res, token);
   res.json({ user: { id: String(user._id), username: user.username, email: user.email, role: user.role, tenantId: String(user.tenantId), permissions: user.permissions } });
@@ -58,7 +68,11 @@ exports.register = async (req, res) => {
   if (existingBusiness) return res.status(409).json({ message: 'A business with this name already exists. Choose a different business name.' });
   let tenant;
   try {
-    tenant = await Business.create({ name: requestedBusinessName, normalizedName, email });
+    tenant = await Business.create({
+      name: requestedBusinessName, normalizedName, email,
+      currency: signupCurrency(req.body.currency),
+      ...newBusinessDefaults(),
+    });
   } catch (error) {
     if (error?.code === 11000 && error?.keyPattern?.normalizedName) {
       return res.status(409).json({ message: 'A business with this name already exists. Choose a different business name.' });
