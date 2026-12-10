@@ -1,26 +1,21 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const vendorSchema = new mongoose.Schema({
-  vendorName: { type: String, required: true },
-  email: { type: String },
-  phone: { type: String },
-  companyName: { type: String },
-  address: {
-    street: { type: String },
-    city: { type: String },
-    state: { type: String },
-    country: { type: String },
-    postalCode: { type: String }
-  },
-  website: { type: String },
-  taxNumber: { type: String },
-  paymentTerms: { type: String },
-  preferredCurrency: { type: String },
-  notes: { type: String },
-  status: { type: String, default: 'Active' },
-  createdAt: { type: Date, default: Date.now },
+module.exports = defineModel('Vendor', {
+  table: 'vendors',
+  tenant: true,
+  fields: {
+    vendorName: { type: 'text', required: true },
+    email: 'text',
+    phone: 'text',
+    companyName: 'text',
+    // { street, city, state, country, postalCode }
+    address: { type: 'json' },
+    website: 'text',
+    taxNumber: 'text',
+    paymentTerms: 'text',
+    preferredCurrency: 'text',
+    notes: 'text',
+    status: { type: 'text', default: 'Active' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-vendorSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('Vendor', vendorSchema);

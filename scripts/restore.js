@@ -2,27 +2,36 @@ if (process.env.NODE_ENV !== 'production') require('dotenv').config({ quiet: tru
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { URL } = require('node:url');
+const db = require('../db/pool');
 
-function getRestoreConfig({ uri, sourceDatabase, confirmedDatabase, allowSourceOverwrite, archive }) {
-  if (!uri || !sourceDatabase || !confirmedDatabase || !archive || !fs.existsSync(archive)) {
-    throw new Error('Set MONGO_URI, RESTORE_SOURCE_DATABASE, RESTORE_CONFIRM_DATABASE, and pass an existing archive');
+// Restores a `npm run db:backup` archive (pg_dump custom format) over the database
+// in DATABASE_URL. Existing objects are dropped first, so the target host has to be
+// confirmed explicitly.
+// Supabase poolers share one host across many projects and identify the project by
+// the user name (postgres.<project-ref>), so host, database and user must all match.
+function getRestoreConfig({ uri, confirmedHost, confirmedDatabase, confirmedUser, archive }) {
+  if (!uri || !confirmedHost || !confirmedDatabase || !confirmedUser || !archive || !fs.existsSync(archive)) {
+    throw new Error('Set DATABASE_URL, RESTORE_CONFIRM_HOST, RESTORE_CONFIRM_DATABASE and RESTORE_CONFIRM_USER, and pass an existing archive');
   }
-  const targetDatabase = decodeURIComponent(new URL(uri).pathname.replace(/^\//, '').split('?')[0]);
+  const { host: targetHost, database: targetDatabase } = db.describeTarget(uri);
+  let targetUser = '';
+  try { targetUser = decodeURIComponent(new URL(uri).username); } catch (_error) { /* unparseable */ }
+  if (!targetHost || confirmedHost !== targetHost) {
+    throw new Error(`Restore blocked: RESTORE_CONFIRM_HOST must exactly match the target host ${targetHost || '(missing)'}`);
+  }
   if (!targetDatabase || confirmedDatabase !== targetDatabase) {
-    throw new Error(`Restore blocked: RESTORE_CONFIRM_DATABASE must exactly match target database ${targetDatabase || '(missing)'}`);
+    throw new Error(`Restore blocked: RESTORE_CONFIRM_DATABASE must exactly match the target database ${targetDatabase || '(missing)'}`);
   }
-  if (sourceDatabase === targetDatabase && allowSourceOverwrite !== 'true') {
-    throw new Error('Source and target databases match. Set RESTORE_ALLOW_SOURCE_OVERWRITE=true only for an intentional production restore.');
+  if (!targetUser || confirmedUser !== targetUser) {
+    throw new Error(`Restore blocked: RESTORE_CONFIRM_USER must exactly match the target database user ${targetUser || '(missing)'}`);
   }
   return {
-    targetDatabase,
+    targetHost,
     args: [
-      '--uri', uri,
-      `--archive=${path.resolve(archive)}`,
-      '--gzip', '--drop',
-      `--nsFrom=${sourceDatabase}.*`,
-      `--nsTo=${targetDatabase}.*`
+      `--dbname=${uri}`,
+      '--clean', '--if-exists', '--no-owner', '--no-acl',
+      '--exit-on-error',
+      path.resolve(archive)
     ]
   };
 }
@@ -30,16 +39,16 @@ function getRestoreConfig({ uri, sourceDatabase, confirmedDatabase, allowSourceO
 if (require.main === module) {
   try {
     const config = getRestoreConfig({
-      uri: process.env.MONGO_URI,
-      sourceDatabase: process.env.RESTORE_SOURCE_DATABASE,
+      uri: db.getDatabaseUrl(),
+      confirmedHost: process.env.RESTORE_CONFIRM_HOST,
       confirmedDatabase: process.env.RESTORE_CONFIRM_DATABASE,
-      allowSourceOverwrite: process.env.RESTORE_ALLOW_SOURCE_OVERWRITE,
+      confirmedUser: process.env.RESTORE_CONFIRM_USER,
       archive: process.argv[2]
     });
-    console.warn(`Restoring ${path.resolve(process.argv[2])}: ${process.env.RESTORE_SOURCE_DATABASE} -> ${config.targetDatabase}. Target collections will be dropped.`);
-    const child = spawn(process.env.MONGORESTORE_PATH || 'mongorestore', config.args, { stdio: 'inherit' });
-    child.on('error', error => { console.error('mongorestore could not start:', error.message); process.exitCode = 1; });
-    child.on('exit', code => { if (code !== 0) { console.error('mongorestore failed'); process.exitCode = code || 1; } });
+    console.warn(`Restoring ${path.resolve(process.argv[2])} into ${config.targetHost} / ${process.env.RESTORE_CONFIRM_DATABASE}. Existing tables will be dropped and recreated.`);
+    const child = spawn(process.env.PG_RESTORE_PATH || 'pg_restore', config.args, { stdio: 'inherit' });
+    child.on('error', error => { console.error('pg_restore could not start:', error.message); process.exitCode = 1; });
+    child.on('exit', code => { if (code !== 0) { console.error('pg_restore failed'); process.exitCode = code || 1; } });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

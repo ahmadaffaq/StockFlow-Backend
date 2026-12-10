@@ -1,19 +1,19 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const customerLedgerSchema = new mongoose.Schema({
-  customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
-  transactionDate: { type: Date, default: Date.now },
-  transactionType: { type: String, enum: ['Sale', 'Payment', 'Refund', 'Opening Balance', 'Adjustment', 'Bad Debt Write-Off'], required: true },
-  referenceId: { type: mongoose.Schema.Types.ObjectId, required: true }, // ID of Sale, Payment, etc.
-  referenceModel: { type: String, required: true, enum: ['Sale', 'CustomerPayment', 'Customer'] },
-  description: { type: String },
-  debit: { type: Number, default: 0 },  // Increases customer balance (e.g. Sales)
-  credit: { type: Number, default: 0 }, // Decreases customer balance (e.g. Payments)
-  runningBalance: { type: Number, required: true },
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('CustomerLedger', {
+  table: 'customer_ledger_entries',
+  tenant: true,
+  fields: {
+    customerId: { type: 'uuid', required: true, ref: 'Customer' },
+    transactionDate: { type: 'date', default: () => new Date() },
+    transactionType: { type: 'text', enum: ['Sale', 'Payment', 'Refund', 'Opening Balance', 'Adjustment', 'Bad Debt Write-Off'], required: true },
+    referenceId: { type: 'uuid', required: true }, // ID of the Sale, Payment, etc.
+    referenceModel: { type: 'text', required: true, enum: ['Sale', 'CustomerPayment', 'Customer'] },
+    description: 'text',
+    debit: { type: 'number', default: 0 },  // increases the customer balance (e.g. sales)
+    credit: { type: 'number', default: 0 }, // decreases the customer balance (e.g. payments)
+    runningBalance: { type: 'number', required: true },
+    createdBy: { type: 'uuid', ref: 'User' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-customerLedgerSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('CustomerLedger', customerLedgerSchema);

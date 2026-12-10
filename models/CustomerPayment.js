@@ -1,16 +1,16 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const customerPaymentSchema = new mongoose.Schema({
-  customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
-  amount: { type: Number, required: true },
-  paymentDate: { type: Date, default: Date.now },
-  paymentMethod: { type: String, enum: ['Cash', 'Bank Transfer', 'Jazzcash', 'Easypaisa', 'Cheque'], required: true },
-  referenceId: { type: String }, // Can be a Sale Invoice ID or external ref
-  note: { type: String },
-  receivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('CustomerPayment', {
+  table: 'customer_payments',
+  tenant: true,
+  fields: {
+    customerId: { type: 'uuid', required: true, ref: 'Customer' },
+    amount: { type: 'number', required: true },
+    paymentDate: { type: 'date', default: () => new Date() },
+    paymentMethod: { type: 'text', enum: ['Cash', 'Bank Transfer', 'Jazzcash', 'Easypaisa', 'Cheque'], required: true },
+    referenceId: 'text', // a sale invoice id or external reference
+    note: 'text',
+    receivedBy: { type: 'uuid', ref: 'User' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-customerPaymentSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('CustomerPayment', customerPaymentSchema);

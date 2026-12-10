@@ -1,7 +1,7 @@
 const Account = require('../models/Account');
 const JournalEntry = require('../models/JournalEntry');
 const GeneralLedger = require('../models/GeneralLedger');
-const mongoose = require('mongoose');
+const { randomUUID } = require('node:crypto');
 const tenantContext = require('../utils/tenantContext');
 
 class AccountingService {
@@ -84,14 +84,15 @@ class AccountingService {
             // Assets & Expenses: Increase on Debit, Decrease on Credit
             // Liabilities, Equity, Income: Increase on Credit, Decrease on Debit
             const increaseOnDebit = ['Assets', 'Expenses'].includes(account.category);
-            
-            if (increaseOnDebit) {
-                account.balance += (entry.debit || 0);
-                account.balance -= (entry.credit || 0);
-            } else {
-                account.balance += (entry.credit || 0);
-                account.balance -= (entry.debit || 0);
-            }
+            const delta = increaseOnDebit
+                ? (entry.debit || 0) - (entry.credit || 0)
+                : (entry.credit || 0) - (entry.debit || 0);
+
+            // Apply the change inside the database so concurrent postings to the
+            // same account (for example a sale and its payment) cannot overwrite
+            // each other's balance.
+            const updated = await Account.findByIdAndUpdate(account._id, { $inc: { balance: delta } }, { new: true, session });
+            if (!updated) throw new Error(`Account not found: ${entry.accountId}`);
 
             const glEntry = new GeneralLedger({
                 accountId: account._id,
@@ -100,11 +101,10 @@ class AccountingService {
                 description: journalEntry.description,
                 debit: entry.debit || 0,
                 credit: entry.credit || 0,
-                runningBalance: account.balance
+                runningBalance: updated.balance
             });
 
             await glEntry.save({ session });
-            await account.save({ session });
         }
 
         return journalEntry;
@@ -113,8 +113,8 @@ class AccountingService {
     // High-level integration methods
     static async recordSale(sale, session = null, options = {}) {
         if (options.postRevenue !== false) {
-            const arAcc = await Account.findOne({ type: 'Accounts Receivable' });
-            const salesAcc = await Account.findOne({ type: 'Sales' });
+            const arAcc = await Account.findOne({ type: 'Accounts Receivable' }).session(session);
+            const salesAcc = await Account.findOne({ type: 'Sales' }).session(session);
             const revenueAmount = Number(options.revenueAmount ?? sale.accountingBaseAmount ?? sale.netAmount) || 0;
             if (!arAcc || !salesAcc) throw new Error('Accounting configuration missing (AR or Sales account)');
             await this.createJournalEntry({
@@ -131,8 +131,8 @@ class AccountingService {
         const cogsAmount = (sale.items || []).reduce((sum, item) =>
             sum + (Number(item.unitCost) || 0) * (Number(item.quantity) || 0), 0);
         if (options.postCogs !== false && cogsAmount > 0) {
-            const inventoryAcc = await Account.findOne({ type: 'Inventory' });
-            const cogsAcc = await Account.findOne({ type: 'COGS' });
+            const inventoryAcc = await Account.findOne({ type: 'Inventory' }).session(session);
+            const cogsAcc = await Account.findOne({ type: 'COGS' }).session(session);
             if (!inventoryAcc || !cogsAcc) throw new Error('Accounting configuration missing (Inventory or COGS account)');
             await this.createJournalEntry({
                 description: `Cost of goods sold - Invoice #${String(sale._id).slice(-6)}`,
@@ -339,8 +339,8 @@ class AccountingService {
     }
 
     static async recordCustomerPayment(payment, session = null, options = {}) {
-        const cashBankAcc = await Account.findOne({ type: payment.paymentMethod === 'Cash' ? 'Cash' : 'Bank' });
-        const arAcc = await Account.findOne({ type: 'Accounts Receivable' });
+        const cashBankAcc = await Account.findOne({ type: payment.paymentMethod === 'Cash' ? 'Cash' : 'Bank' }).session(session);
+        const arAcc = await Account.findOne({ type: 'Accounts Receivable' }).session(session);
 
         if (!cashBankAcc || !arAcc) throw new Error('Accounting configuration missing (Cash/Bank or AR account)');
 
@@ -358,8 +358,8 @@ class AccountingService {
     }
 
     static async recordPurchase(purchase, userId, session = null) {
-        const inventoryAcc = await Account.findOne({ type: 'Inventory' });
-        const apAcc = await Account.findOne({ type: 'Accounts Payable' });
+        const inventoryAcc = await Account.findOne({ type: 'Inventory' }).session(session);
+        const apAcc = await Account.findOne({ type: 'Accounts Payable' }).session(session);
 
         if (!inventoryAcc || !apAcc) throw new Error('Accounting configuration missing (Inventory or AP account)');
 
@@ -444,7 +444,7 @@ class AccountingService {
             referenceType: 'ProductDeletionWriteOff',
             referenceId: product._id,
             userId,
-            idempotencyKey: `product:${product._id}:deletion-write-off:${new mongoose.Types.ObjectId()}`,
+            idempotencyKey: `product:${product._id}:deletion-write-off:${randomUUID()}`,
             entries: [
                 { accountId: writeOffAcc._id, debit: value },
                 { accountId: inventoryAcc._id, credit: value }
@@ -484,7 +484,7 @@ class AccountingService {
             referenceType: 'ProductInventoryAdjustment',
             referenceId: product._id,
             userId,
-            idempotencyKey: `product:${product._id}:inventory-adjustment:${new mongoose.Types.ObjectId()}`,
+            idempotencyKey: `product:${product._id}:inventory-adjustment:${randomUUID()}`,
             entries: delta > 0
                 ? [
                     { accountId: inventoryAcc._id, debit: amount },
@@ -498,8 +498,8 @@ class AccountingService {
     }
 
     static async recordSupplierPayment(purchase, amount, paymentMethod, userId, session = null) {
-        const apAcc = await Account.findOne({ type: 'Accounts Payable' });
-        const cashBankAcc = await Account.findOne({ type: paymentMethod === 'Cash' ? 'Cash' : 'Bank' });
+        const apAcc = await Account.findOne({ type: 'Accounts Payable' }).session(session);
+        const cashBankAcc = await Account.findOne({ type: paymentMethod === 'Cash' ? 'Cash' : 'Bank' }).session(session);
 
         if (!apAcc || !cashBankAcc) throw new Error('Accounting configuration missing (AP or Cash/Bank account)');
 

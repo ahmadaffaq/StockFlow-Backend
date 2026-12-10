@@ -1,18 +1,18 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const customerSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  contact: { type: String, required: true },
-  email: { type: String },
-  address: { type: String },
-  currentBalance: { type: Number, default: 0 },
-  totalPurchases: { type: Number, default: 0 },
-  totalPaid: { type: Number, default: 0 },
-  previousDue: { type: Number, default: 0 },
-  status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('Customer', {
+  table: 'customers',
+  tenant: true,
+  fields: {
+    name: { type: 'text', required: true },
+    contact: { type: 'text', required: true },
+    email: 'text',
+    address: 'text',
+    currentBalance: { type: 'number', default: 0 },
+    totalPurchases: { type: 'number', default: 0 },
+    totalPaid: { type: 'number', default: 0 },
+    previousDue: { type: 'number', default: 0 },
+    status: { type: 'text', enum: ['Active', 'Inactive'], default: 'Active' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-customerSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('Customer', customerSchema);

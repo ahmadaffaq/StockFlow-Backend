@@ -4,7 +4,7 @@
 
 New signups create a Business tenant and an admin owner. Registration now requires `email` alongside the existing username/password fields so password recovery can work; the frontend must send it. Login response shape and existing inventory/sales route paths remain in place. Refund, warranty, purchase-order, accounting, and catalog-management writes are admin-only. Staff accounts are created by a business admin at `POST /api/users/staff`.
 
-Every tenant-owned Mongoose model adds `tenantId`; queries and aggregations are automatically constrained by the authenticated tenant context. Writes reject a conflicting tenant ID. Uploads are placed in tenant-specific Cloudinary folders.
+Every tenant-owned table has a `tenant_id` column (a foreign key to `businesses`, deleted with the business); the data layer in `db/orm.js` constrains every query, update and delete to the authenticated tenant context and fails closed when there is none. Writes reject a conflicting tenant ID. Row-level security is enabled on every table with no policies, so the public Supabase Data API (anon/authenticated keys) cannot reach them; only the API server's database connection can. Uploads are placed in tenant-specific Cloudinary folders.
 
 Business admins can maintain invoice identity at `GET/PUT /api/business/profile`; audit events are readable at `GET /api/business/audit-logs` (maximum 100 per request). Existing `/api/auth/login` response shape and primary products, sales, customers, vendors, purchase-order, and accounting paths remain available. The frontend is not present in this workspace, so client behavior, field names, and rendered screens could not be exercised.
 
@@ -12,11 +12,11 @@ Request bodies for registration must now include an email address; the frontend 
 
 Login now issues an HttpOnly `stockflow_token` cookie and no longer returns the JWT in the JSON body. The frontend must send credentialed requests (`withCredentials: true` in Axios) and stop storing bearer tokens in localStorage. Logout is `POST /api/auth/logout`; cookie-authenticated state-changing requests require an allowed Origin. Production cookies use `Secure` and `SameSite=None` for cross-origin frontend/API deployments.
 
-The existing production database has no tenant IDs. Do not deploy the new code against it until a migration plan is approved and rehearsed against a backup. The supplied migration command is intentionally not automatic because assigning all historical records to one tenant is correct only if the database contains one business. Existing IDs and globally unique SKU/account indexes also need migration review. After migration (or provisioning an empty database), run `npm run db:indexes`; production automatic index builds are disabled to avoid unsafe startup changes.
+The database is Supabase Postgres. Create the schema with `npm run db:migrate` (or `supabase db push`), and copy legacy MongoDB data with `npm run db:import-mongo`; see [SUPABASE_MIGRATION.md](SUPABASE_MIGRATION.md). Every imported record must already have a `tenantId`; the importer reports any that do not and refuses to write them.
 
 ## Secrets
 
-Set `MONGO_URI` or `MONGODB_URI`, `JWT_SECRET` (at least 32 random characters), `CLIENT_URL`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in the deployment secret manager. The Atlas Vercel integration provides `MONGODB_URI`; the backend accepts either MongoDB variable name, with `MONGO_URI` taking precedence. For a specific database, include its name in the URI path or set optional `MONGO_DB_NAME`. Mongo diagnostics log only the selected variable name, host, and database, never credentials. A failed initial Mongoose connection is retried on a later API request. Never commit `.env`. Rotate database, JWT, SMTP, and Cloudinary credentials if any were ever committed or exposed. Configure only production frontend origins in `CLIENT_URL`/the CORS allowlist. `TRUST_PROXY_HOPS` must match the real proxy chain.
+Set `DATABASE_URL` (the Supabase Postgres connection string), `JWT_SECRET` (at least 32 random characters), `CLIENT_URL`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in the deployment secret manager. `SUPABASE_DB_URL` and `POSTGRES_URL` are accepted as aliases, with `DATABASE_URL` taking precedence. On Vercel or any other serverless host use the **transaction pooler** string (port 6543); on a long-running host such as Railway use the session pooler or direct string (port 5432). `DATABASE_POOL_MAX` (default 5) caps connections per instance. Connection diagnostics log only the selected variable name, host, port, and database, never credentials. A failed initial connection is retried on a later API request. Never commit `.env`. Rotate database, JWT, SMTP, and Cloudinary credentials if any were ever committed or exposed. Configure only production frontend origins in `CLIENT_URL`/the CORS allowlist. `TRUST_PROXY_HOPS` must match the real proxy chain.
 
 ## Rate limiting and audit
 
@@ -24,14 +24,14 @@ The built-in limiter covers all API requests and limits login/signup/reset separ
 
 ## Backup
 
-Install MongoDB Database Tools and schedule `npm run db:backup` from a trusted worker with read credentials. Set `BACKUP_DIR` to an encrypted volume or stream archives to encrypted object storage with restricted access and retention. The included script produces gzip archives but does not encrypt or upload them. Do not treat local archives as a production backup strategy.
+Supabase takes daily backups on paid plans (and offers point-in-time recovery as an add-on); enable them in the project settings. For your own copies, install the PostgreSQL client tools (`pg_dump`, `pg_restore`) and schedule `npm run db:backup` from a trusted worker. `pg_dump` needs the direct or session-pooler connection string, not the transaction pooler. Set `BACKUP_DIR` to an encrypted volume or stream archives to encrypted object storage with restricted access and retention. The script writes a custom-format archive but does not encrypt or upload it. Do not treat local archives as a production backup strategy.
 
 ## Restore drill
 
-1. Restore an archive into an isolated staging database such as `Inventory_test`. Set `MONGO_URI` to that destination, `RESTORE_SOURCE_DATABASE=Inventory`, and `RESTORE_CONFIRM_DATABASE=Inventory_test`.
-2. Run `npm run db:restore -- <archive-path>`. Restore explicitly remaps `Inventory.*` to `Inventory_test.*`; it refuses source/target matches unless `RESTORE_ALLOW_SOURCE_OVERWRITE=true` is deliberately set.
+1. Create an isolated staging Supabase project and set `DATABASE_URL` to its direct/session connection string.
+2. Set `RESTORE_CONFIRM_HOST`, `RESTORE_CONFIRM_DATABASE` and `RESTORE_CONFIRM_USER` to that project's database host, database name and user (for Supabase poolers the user is `postgres.<project-ref>`; the host alone is shared by many projects), then run `npm run db:restore -- <archive-path>`. The restore refuses to run unless the confirmed host, database and user all match the target exactly.
 3. Verify tenant counts, sign-in, inventory, sales, customer balances, and financial reports; record recovery time and data-loss window.
-4. Only run a production restore under the incident runbook and after taking a fresh backup. Restore uses `--drop` and replaces collections in the target database.
+4. Only run a production restore under the incident runbook and after taking a fresh backup. Restore uses `--clean` and drops and recreates the tables in the target database.
 
 Production still needs scheduled off-site encrypted backups, monitoring/alerts, and a tested recovery objective (RPO/RTO).
 
@@ -39,7 +39,7 @@ Production still needs scheduled off-site encrypted backups, monitoring/alerts, 
 
 Sales now snapshot each product's unit cost at sale time and post COGS (debit Cost of Goods Sold, credit Inventory). Refunds post a debit to Sales Revenue and a credit to the chosen settlement account. Send `refundMethod` as `Cash`, `Bank`, or `Customer Credit`; omitted/unknown values default to `Customer Credit`. Returned units reverse the matching COGS and Inventory amounts. Sale edits and deletes append reversing journal entries instead of deleting accounting history. Journal postings use a unique tenant-scoped idempotency key.
 
-Before deploying, take and verify a MongoDB backup, and ensure historical records have valid `tenantId` values. The backfill is dry-run by default:
+Before running it, take and verify a database backup, and ensure historical records have valid `tenantId` values. The backfill is dry-run by default:
 
 ```powershell
 npm run db:backfill-sales
@@ -47,10 +47,10 @@ npm run db:backfill-sales
 
 Review the counts, especially `salesMissingCost` and `refundsMissingCost`. Historical sales without saved cost snapshots use the product's **current** `costPerPiece` as an estimate and are tagged `backfill-current-cost`; this cannot reconstruct a historical cost that was never recorded. Refunds without a saved settlement method default to Customer Credit because the old records do not identify whether cash/bank was paid. Resolve uncertain estimates and settlement methods against source records before applying.
 
-During a maintenance window with API writes stopped, after reviewing the dry run and confirming the backup, deploy the backend code and apply the unique indexes before the postings:
+During a maintenance window with API writes stopped, after reviewing the dry run and confirming the backup, apply the postings (the unique idempotency index is part of the schema migration):
 
 ```powershell
-npm run db:indexes
+npm run db:migrate
 npm run db:backfill-sales -- --apply
 ```
 

@@ -3,7 +3,8 @@ const CustomerPayment = require('../models/CustomerPayment');
 const CustomerLedger = require('../models/CustomerLedger');
 const Sale = require('../models/Sale');
 const AccountingService = require('../services/accountingService');
-const mongoose = require('mongoose');
+const db = require('../db/pool');
+const { isUuid } = require('../db/orm');
 
 // Helper to update ledger and customer balance
 const updateCustomerLedger = async (customerId, amount, type, referenceId, referenceModel, description, session = null) => {
@@ -82,8 +83,8 @@ exports.getCustomerById = async (req, res) => {
 };
 
 exports.addPayment = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
+  const session = await db.startSession();
+  await session.startTransaction();
   try {
     const { customerId, amount, paymentMethod, note, referenceId } = req.body;
 
@@ -112,17 +113,17 @@ exports.addPayment = async (req, res) => {
     );
 
     await session.commitTransaction();
-    session.endSession();
+    await session.endSession();
     res.status(201).json(payment);
   } catch (error) {
-    await session.abortTransaction();
-    session.endSession();
+    await session.abortTransaction().catch(() => {});
+    await session.endSession();
     res.status(400).json({ message: error.message });
   }
 };
 
 exports.writeOffCustomerBadDebt = async (req, res) => {
-  const session = await mongoose.startSession();
+  const session = await db.startSession();
   try {
     const amount = Math.round((Number(req.body?.amount) + Number.EPSILON) * 100) / 100;
     const reason = String(req.body?.reason || '').trim();
@@ -177,8 +178,8 @@ exports.getCustomerLedger = async (req, res) => {
     const { customerId } = req.params;
     const { startDate, endDate } = req.query;
 
-    // Handle non-ObjectId strings (e.g. customers derived from names)
-    if (!mongoose.Types.ObjectId.isValid(customerId)) {
+    // Handle non-UUID strings (e.g. customers derived from names)
+    if (!isUuid(customerId)) {
       return res.json([]); // Return empty ledger for non-registered customers
     }
 

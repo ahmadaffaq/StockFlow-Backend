@@ -1,26 +1,25 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const journalEntrySchema = new mongoose.Schema({
-  date: { type: Date, default: Date.now },
-  description: { type: String, required: true },
-  referenceType: { type: String }, // e.g., 'Sale', 'Purchase', 'Payment', 'Expense'
-  referenceId: { type: mongoose.Schema.Types.ObjectId },
-  idempotencyKey: { type: String },
-  reversalOf: { type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry' },
-  entries: [{
-    accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', required: true },
-    accountName: { type: String }, // redundant for quick access
-    debit: { type: Number, default: 0 },
-    credit: { type: Number, default: 0 }
-  }],
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  createdAt: { type: Date, default: Date.now }
+module.exports = defineModel('JournalEntry', {
+  table: 'journal_entries',
+  tenant: true,
+  fields: {
+    date: { type: 'date', default: () => new Date() },
+    description: { type: 'text', required: true },
+    referenceType: 'text', // e.g. Sale, Purchase, Payment, Expense
+    referenceId: 'uuid',
+    idempotencyKey: 'text',
+    reversalOf: { type: 'uuid', ref: 'JournalEntry' },
+    entries: {
+      type: 'array', subIds: true, default: () => [],
+      of: {
+        accountId: { type: 'text', required: true },
+        accountName: 'text', // redundant for quick access
+        debit: { type: 'number', default: 0 },
+        credit: { type: 'number', default: 0 }
+      }
+    },
+    createdBy: { type: 'uuid', ref: 'User' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-journalEntrySchema.plugin(tenantIsolation);
-journalEntrySchema.index(
-  { tenantId: 1, idempotencyKey: 1 },
-  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
-);
-module.exports = mongoose.model('JournalEntry', journalEntrySchema);

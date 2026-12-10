@@ -13,8 +13,8 @@ function response() {
 }
 
 test('purchase orders persist the inventory receipt marker', () => {
-  assert.equal(PurchaseOrder.schema.path('inventoryReceived').instance, 'Boolean');
-  assert.equal(PurchaseOrder.schema.path('inventoryReceived').defaultValue, false);
+  assert.equal(PurchaseOrder.fields.get('inventoryReceived').type, 'boolean');
+  assert.equal(PurchaseOrder.fields.get('inventoryReceived').default, false);
 });
 
 test('first Received update claims the receipt and honors skipInventoryUpdate', async () => {

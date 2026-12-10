@@ -7,15 +7,16 @@
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "start": "node init && node server.js",
-    "dev": "node init && nodemon server.js",
+    "start": "node server.js",
+    "dev": "nodemon server.js",
     "install:production": "npm ci --omit=dev",
-    "build": "node init && echo 'No build step required'",
-    "test": "node --test",
+    "build": "echo 'No build step required'",
+    "test": "node --test test/*.test.js",
     "db:backup": "node scripts/backup.js",
     "db:restore": "node scripts/restore.js",
     "db:backfill-sales": "node scripts/backfill-sale-accounting.js",
-    "db:indexes": "node scripts/create-indexes.js",
+    "db:migrate": "node scripts/migrate.js",
+    "db:import-mongo": "node scripts/import-from-mongo.js",
     "postinstall": "echo 'Installation completed'"
   },
   "dependencies": {
@@ -26,18 +27,18 @@
     "cors": "^2.8.5",
     "dotenv": "^17.2.1",
     "express": "^5.1.0",
-    "express-mongo-sanitize": "^2.2.0",
     "express-validator": "^7.2.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^6.18.0",
-    "mongoose": "^8.17.1",
     "morgan": "^1.10.1",
     "multer": "^2.0.2",
     "nodemailer": "^9.0.4",
+    "pg": "^8.23.1",
     "xss-clean": "^0.1.4"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "mongodb": "^7.10.0",
     "nodemon": "^3.1.10"
   }
 }

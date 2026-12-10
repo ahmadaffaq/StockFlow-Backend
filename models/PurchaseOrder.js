@@ -1,79 +1,80 @@
-const mongoose = require('mongoose');
-const tenantIsolation = require('../utils/tenantIsolation');
+const { defineModel } = require('../db/orm');
 
-const purchaseOrderSchema = new mongoose.Schema({
-  poNumber: { type: String, required: true },
-  poDate: { type: Date, default: Date.now },
-  expectedDeliveryDate: { type: Date },
-  orderStatus: { type: String, enum: ['Pending', 'Approved', 'Received', 'Partially Received', 'Cancelled'], default: 'Pending' },
-  // Set once when receipt is processed so changing status later cannot restock twice.
-  inventoryReceived: { type: Boolean, default: false },
-  paymentStatus: { type: String, enum: ['Unpaid', 'Partially Paid', 'Paid'], default: 'Unpaid' },
-  reference: { type: String },
+module.exports = defineModel('PurchaseOrder', {
+  table: 'purchase_orders',
+  tenant: true,
+  fields: {
+    poNumber: { type: 'text', required: true },
+    poDate: { type: 'date', default: () => new Date() },
+    expectedDeliveryDate: 'date',
+    orderStatus: { type: 'text', enum: ['Pending', 'Approved', 'Received', 'Partially Received', 'Cancelled'], default: 'Pending' },
+    // Set once when receipt is processed so changing status later cannot restock twice.
+    inventoryReceived: { type: 'boolean', default: false },
+    paymentStatus: { type: 'text', enum: ['Unpaid', 'Partially Paid', 'Paid'], default: 'Unpaid' },
+    reference: 'text',
 
-  vendorName: { type: String, required: true },
-  vendorId: { type: String, required: true },
-  contactPerson: { type: String },
-  vendorAddress: { type: String },
-  vendorPhone: { type: String },
-  vendorEmail: { type: String },
-  
-  // Ship To Information
-  shipToName: { type: String, required: true },
-  shipToPhone: { type: String, required: true },
-  shipToEmail: { type: String, required: true },
-  shipToAddress: { type: String, required: true },
+    vendorName: { type: 'text', required: true },
+    vendorId: { type: 'text', required: true },
+    contactPerson: 'text',
+    vendorAddress: 'text',
+    vendorPhone: 'text',
+    vendorEmail: 'text',
 
-  items: [{
-    itemCode: String,
-    itemName: String,
-    description: String,
-    quantityOrdered: Number,
-    uom: String,
-    perPiecePrice: Number,
-    unitPrice: Number,
-    tax: Number,
-    discount: Number,
-    totalLineAmount: Number,
-    cartonQuantity: { type: Number, default: 0 },
-    piecesPerCarton: { type: Number, default: 0 },
-    losePieces: { type: Number, default: 0 },
-    itemSource: { type: String, default: 'AdminProductList' }
-  }],
+    // Ship To Information
+    shipToName: { type: 'text', required: true },
+    shipToPhone: { type: 'text', required: true },
+    shipToEmail: { type: 'text', required: true },
+    shipToAddress: { type: 'text', required: true },
 
-  subtotal: { type: Number, default: 0 },
-  taxTotal: { type: Number, default: 0 },
-  discountTotal: { type: Number, default: 0 },
-  shippingCharges: { type: Number, default: 0 },
-  grandTotal: { type: Number, default: 0 },
+    items: {
+      type: 'array', subIds: true, default: () => [],
+      of: {
+        itemCode: 'text',
+        itemName: 'text',
+        description: 'text',
+        quantityOrdered: 'number',
+        uom: 'text',
+        perPiecePrice: 'number',
+        unitPrice: 'number',
+        tax: 'number',
+        discount: 'number',
+        totalLineAmount: 'number',
+        cartonQuantity: { type: 'number', default: 0 },
+        piecesPerCarton: { type: 'number', default: 0 },
+        losePieces: { type: 'number', default: 0 },
+        itemSource: { type: 'text', default: 'AdminProductList' }
+      }
+    },
 
-  paymentTerms: { type: String, enum: ['Net 30', 'Net 60', 'COD', 'Advance Payment', 'Partial Payment', 'Cash Payment'] },
-  paymentMethod: { type: String, enum: ['Bank Transfer', 'Cheque', 'Cash Payment'], required: true },
-  deliveryMethod: { type: String, enum: ['Courier', 'In-house transport'] },
-  deliveryLocation: { type: String },
+    subtotal: { type: 'number', default: 0 },
+    taxTotal: { type: 'number', default: 0 },
+    discountTotal: { type: 'number', default: 0 },
+    shippingCharges: { type: 'number', default: 0 },
+    grandTotal: { type: 'number', default: 0 },
 
-  // Optional specific receipt URLs
-  bankReceipt: { type: String },
-  chequeReceipt: { type: String },
+    paymentTerms: { type: 'text', enum: ['Net 30', 'Net 60', 'COD', 'Advance Payment', 'Partial Payment', 'Cash Payment'] },
+    paymentMethod: { type: 'text', enum: ['Bank Transfer', 'Cheque', 'Cash Payment'], required: true },
+    deliveryMethod: { type: 'text', enum: ['Courier', 'In-house transport'] },
+    deliveryLocation: 'text',
 
-  createdBy: { type: String },
-  approvedBy: { type: String },
-  attachments: { type: [String], default: [] },
-  purchaseType: { type: String, enum: ['Local', 'International'], default: 'Local' },
-  currency: { type: String, enum: ['PKR', 'DOLLAR', 'YAN'], default: 'PKR' },
-  advanceAmount: { type: Number, default: 0 },
-  creditAmount: { type: Number, default: 0 },
-  initialPayment: { type: Number, default: 0 },
-  initialPaymentDateTime: { type: Date },
-  finalPayment: { type: Number, default: 0 },
-  finalPaymentDateTime: { type: Date },
-  advancePaymentDateTime: { type: Date },
-  advanceApprovedBy: { type: String },
-  cashPaid: { type: Number, default: 0 }
-  ,
-  cashPaymentDateTime: { type: Date }
+    // Optional specific receipt URLs
+    bankReceipt: 'text',
+    chequeReceipt: 'text',
+
+    createdBy: 'text',
+    approvedBy: 'text',
+    attachments: { type: 'array', default: () => [] },
+    purchaseType: { type: 'text', enum: ['Local', 'International'], default: 'Local' },
+    currency: { type: 'text', enum: ['PKR', 'DOLLAR', 'YAN'], default: 'PKR' },
+    advanceAmount: { type: 'number', default: 0 },
+    creditAmount: { type: 'number', default: 0 },
+    initialPayment: { type: 'number', default: 0 },
+    initialPaymentDateTime: 'date',
+    finalPayment: { type: 'number', default: 0 },
+    finalPaymentDateTime: 'date',
+    advancePaymentDateTime: 'date',
+    advanceApprovedBy: 'text',
+    cashPaid: { type: 'number', default: 0 },
+    cashPaymentDateTime: 'date'
+  }
 });
-
-purchaseOrderSchema.index({ tenantId: 1, poNumber: 1 }, { unique: true });
-purchaseOrderSchema.plugin(tenantIsolation);
-module.exports = mongoose.model('PurchaseOrder', purchaseOrderSchema);

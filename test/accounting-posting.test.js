@@ -5,12 +5,11 @@ const JournalEntry = require('../models/JournalEntry');
 const AccountingService = require('../services/accountingService');
 
 test('journal idempotency index is unique within each tenant', () => {
-  const index = JournalEntry.schema.indexes().find(([keys]) => keys.tenantId === 1 && keys.idempotencyKey === 1);
-  assert.ok(index);
-  assert.equal(index[1].unique, true);
-  assert.deepEqual(index[1].partialFilterExpression, { idempotencyKey: { $type: 'string' } });
+  const sql = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '..', 'supabase', 'migrations', '20260101000000_init_schema.sql'), 'utf8');
+  assert.match(sql, /create unique index if not exists journal_entries_idempotency_key\s+on journal_entries \(tenant_id, idempotency_key\) where idempotency_key is not null/i);
+  assert.ok(JournalEntry.fields.has('idempotencyKey') && JournalEntry.tenant);
 });
-
 test('sale and refund postings use COGS, inventory, revenue, and settlement accounts', async () => {
   const originalFindOne = Account.findOne;
   const originalCreate = AccountingService.createJournalEntry;

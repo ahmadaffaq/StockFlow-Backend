@@ -1,21 +1,24 @@
-const mongoose = require('mongoose');
+const { defineModel } = require('../db/orm');
 
-const businessSchema = new mongoose.Schema({
-  name: { type: String, required: true, trim: true, maxlength: 120 },
-  normalizedName: { type: String, select: false },
-  email: { type: String, lowercase: true, trim: true },
-  phone: { type: String, trim: true },
-  address: { type: String, trim: true },
-  website: { type: String, trim: true },
-  currency: { type: String, default: 'PKR' },
-  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  status: { type: String, enum: ['active', 'suspended'], default: 'active' },
-  createdAt: { type: Date, default: Date.now }
-}, { timestamps: true });
-
-businessSchema.index({ normalizedName: 1 }, { unique: true, sparse: true });
-businessSchema.pre('validate', function normalizeBusinessName() {
-  if (this.name) this.normalizedName = this.name.normalize('NFKC').trim().toLocaleLowerCase('en');
+module.exports = defineModel('Business', {
+  table: 'businesses',
+  timestamps: true,
+  hooks: {
+    // Keep the case/width-insensitive uniqueness key in step with the display name.
+    beforeValidate(doc) {
+      if (doc.name) doc.normalizedName = String(doc.name).normalize('NFKC').trim().toLocaleLowerCase('en');
+    }
+  },
+  fields: {
+    name: { type: 'text', required: true, trim: true, maxlength: 120 },
+    normalizedName: { type: 'text', hidden: true },
+    email: { type: 'text', lowercase: true, trim: true },
+    phone: { type: 'text', trim: true },
+    address: { type: 'text', trim: true },
+    website: { type: 'text', trim: true },
+    currency: { type: 'text', default: 'PKR' },
+    ownerId: { type: 'uuid', ref: 'User' },
+    status: { type: 'text', enum: ['active', 'suspended'], default: 'active' },
+    createdAt: { type: 'date', default: () => new Date() }
+  }
 });
-
-module.exports = mongoose.model('Business', businessSchema);

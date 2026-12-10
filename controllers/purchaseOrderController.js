@@ -1,6 +1,7 @@
 const PurchaseOrder = require('../models/PurchaseOrder');
 const Product = require('../models/Product');
 const AccountingService = require('../services/accountingService');
+const { isUuid } = require('../db/orm');
 
 // Get a single purchase order
 exports.getOne = async (req, res) => {
@@ -16,14 +17,14 @@ exports.getOne = async (req, res) => {
             // Try to find product by itemCode (SKU) to get brand information
             const product = await Product.findOne({ SKU: item.itemCode });
             return {
-              ...item.toObject(),
+              ...item,
               brand: product ? product.brand : null,
               category: product ? product.category : null,
               vendor: product ? product.vendor : null
             };
           } catch (err) {
             console.warn(`Could not find product for itemCode: ${item.itemCode}`);
-            return item.toObject();
+            return { ...item };
           }
         })
       );
@@ -393,9 +394,9 @@ exports.create = async (req, res) => {
     // GENERAL LEDGER INTEGRATION
     try {
       let glUserId = req.user?._id || req.user?.id;
-      if (!glUserId && typeof order.createdBy === 'string' && /^[0-9a-fA-F]{24}$/.test(order.createdBy)) {
+      if (!glUserId && typeof order.createdBy === 'string' && isUuid(order.createdBy)) {
         glUserId = order.createdBy;
-      } else if (typeof glUserId === 'string' && !/^[0-9a-fA-F]{24}$/.test(glUserId)) {
+      } else if (typeof glUserId === 'string' && !isUuid(glUserId)) {
         glUserId = undefined;
       } else if (!glUserId) {
         glUserId = undefined;
@@ -502,11 +503,10 @@ exports.getAll = async (req, res) => {
     
     // Build sort object
     const sort = {};
-    sort[sortBy] = sortOrder === 'desc' ? -1 : 1;
+    sort[PurchaseOrder.fields.has(sortBy) ? sortBy : 'poDate'] = sortOrder === 'desc' ? -1 : 1;
     
-    const orders = await PurchaseOrder.find(filter)
-      .sort(sort)
-      .populate('vendorId', 'vendorName contactPerson email phone');
+    // vendorId is stored as plain text on the order, so there is nothing to populate.
+    const orders = await PurchaseOrder.find(filter).sort(sort);
     
     // Enhance orders with brand information for each item
     const enhancedOrders = await Promise.all(
@@ -518,14 +518,14 @@ exports.getAll = async (req, res) => {
                 // Try to find product by itemCode (SKU) to get brand information
                 const product = await Product.findOne({ SKU: item.itemCode });
                 return {
-                  ...item.toObject(),
+                  ...item,
                   brand: product ? product.brand : null,
                   category: product ? product.category : null,
                   vendor: product ? product.vendor : null
                 };
               } catch (err) {
                 console.warn(`Could not find product for itemCode: ${item.itemCode}`);
-                return item.toObject();
+                return { ...item };
               }
             })
           );
