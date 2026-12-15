@@ -698,6 +698,10 @@ exports.updateSale = async (req, res) => {
     if (req.user.role !== 'admin' && String(sale.sellerId) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only edit your own sales' });
     }
+    // What this invoice has already posted to the customer ledger, so only the
+    // change is posted after the edit (see syncCustomerWithSale).
+    const previousNet = Number(sale.netAmount) || 0;
+    const previousPaid = Number(sale.paidAmount) || 0;
 
     if (cashierName !== undefined) sale.cashierName = cashierName;
     if (customerName !== undefined) sale.customerName = customerName;
@@ -825,6 +829,8 @@ exports.updateSale = async (req, res) => {
     sale.editedAt = new Date();
     sale.accountingRevision = (Number(sale.accountingRevision) || 0) + 1;
 
+    sale.dueAmount = Math.max(0, Math.round(((Number(sale.netAmount) || 0) - (Number(sale.paidAmount) || 0)) * 100) / 100);
+
     await sale.save();
     await AccountingService.reverseSaleAccounting(sale);
     const revision = sale.accountingRevision;
@@ -844,6 +850,7 @@ exports.updateSale = async (req, res) => {
         cogsRefundKey: `sale:${sale._id}:refund:${refund._id}:cogs:r${revision}`
       });
     }
+    await customerController.syncCustomerWithSale(sale, previousNet, previousPaid, { createdBy: req.user._id });
     const updated = await Sale.findById(req.params.id).lean();
     res.json(updated);
   } catch (e) {

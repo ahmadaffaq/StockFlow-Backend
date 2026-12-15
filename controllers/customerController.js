@@ -294,6 +294,110 @@ const recordCustomerRefund = async (customerId, amount, refundMethod, referenceI
   return entry;
 };
 
+const roundMoney = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
+
+// Keeps a registered customer's balance in step with one invoice. The amounts
+// already on the customer ledger for this sale are `previousNet` (debited) and
+// `previousPaid` (credited); only the difference is posted, so editing an
+// invoice or taking a payment against it never double counts. This touches the
+// customer sub-ledger only — the general ledger is handled by the sale itself.
+const syncCustomerWithSale = async (sale, previousNet, previousPaid, { session = null, createdBy, linking = false } = {}) => {
+  if (!sale?.customerId) return [];
+  const customer = await Customer.findById(sale.customerId).session(session);
+  if (!customer) return [];
+
+  const ref = String(sale.invoiceNumber || String(sale._id).slice(-6).toUpperCase());
+  const netDelta = roundMoney((Number(sale.netAmount) || 0) - (Number(previousNet) || 0));
+  const paidDelta = roundMoney((Number(sale.paidAmount) || 0) - (Number(previousPaid) || 0));
+  const pending = [];
+
+  if (Math.abs(netDelta) >= 0.01) {
+    customer.currentBalance = roundMoney((Number(customer.currentBalance) || 0) + netDelta);
+    customer.totalPurchases = Math.max(0, roundMoney((Number(customer.totalPurchases) || 0) + netDelta));
+    pending.push({
+      transactionType: netDelta > 0 ? 'Sale' : 'Adjustment',
+      debit: Math.max(0, netDelta),
+      credit: Math.max(0, -netDelta),
+      description: linking
+        ? `Invoice #${ref}`
+        : `Invoice #${ref} ${netDelta > 0 ? 'increased' : 'reduced'} after edit`,
+      runningBalance: customer.currentBalance
+    });
+  }
+  if (Math.abs(paidDelta) >= 0.01) {
+    customer.currentBalance = roundMoney((Number(customer.currentBalance) || 0) - paidDelta);
+    customer.totalPaid = Math.max(0, roundMoney((Number(customer.totalPaid) || 0) + paidDelta));
+    pending.push({
+      transactionType: paidDelta > 0 ? 'Payment' : 'Adjustment',
+      debit: Math.max(0, -paidDelta),
+      credit: Math.max(0, paidDelta),
+      description: paidDelta > 0
+        ? `Payment received on invoice #${ref}`
+        : `Payment on invoice #${ref} reduced`,
+      runningBalance: customer.currentBalance
+    });
+  }
+  if (!pending.length) return [];
+
+  // An older invoice being linked keeps its own date on the ledger, so the
+  // customer's statement shows when the sale actually happened.
+  const saleDate = linking && sale.createdAt ? new Date(sale.createdAt) : null;
+  const entries = [];
+  for (const item of pending) {
+    const entry = new CustomerLedger({
+      customerId: customer._id,
+      referenceId: sale._id,
+      referenceModel: 'Sale',
+      createdBy,
+      ...(saleDate && !Number.isNaN(saleDate.getTime()) ? { transactionDate: saleDate } : {}),
+      ...item
+    });
+    await entry.save({ session });
+    entries.push(entry);
+  }
+  await customer.save({ session });
+  return entries;
+};
+
+// POST /customers/:customerId/link-sales { saleIds: [] }
+// Attaches invoices that were recorded without a customer (walk-in name only)
+// to a registered customer and posts them to that customer's ledger.
+exports.linkSalesToCustomer = async (req, res) => {
+  const saleIds = Array.isArray(req.body?.saleIds) ? req.body.saleIds.filter(isUuid) : [];
+  if (!isUuid(req.params.customerId)) return res.status(400).json({ message: 'Invalid customer' });
+  if (!saleIds.length) return res.status(400).json({ message: 'Choose at least one invoice to link' });
+
+  const session = await db.startSession();
+  try {
+    let missingCustomer = false;
+    let linked = 0;
+    await session.withTransaction(async () => {
+      const customer = await Customer.findById(req.params.customerId).session(session);
+      if (!customer) {
+        missingCustomer = true;
+        return;
+      }
+      for (const saleId of saleIds) {
+        const sale = await Sale.findById(saleId).session(session);
+        // Never move an invoice that already belongs to a customer.
+        if (!sale || sale.customerId) continue;
+        sale.customerId = customer._id;
+        await sale.save({ session });
+        await syncCustomerWithSale(sale, 0, 0, { session, createdBy: req.user._id, linking: true });
+        linked += 1;
+      }
+    });
+    if (missingCustomer) return res.status(404).json({ message: 'Customer not found' });
+    const customer = await Customer.findById(req.params.customerId);
+    return res.json({ linked, customer });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not link invoices' });
+  } finally {
+    await session.endSession();
+  }
+};
+
 // Export the helpers for use in Sale Controller
+exports.syncCustomerWithSale = syncCustomerWithSale;
 exports.updateCustomerLedger = updateCustomerLedger;
 exports.recordCustomerRefund = recordCustomerRefund;

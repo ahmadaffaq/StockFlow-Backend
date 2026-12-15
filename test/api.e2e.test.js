@@ -93,6 +93,8 @@ test('products: create with opening stock, list, update, status flow', async () 
   const list = await api('GET', '/products');
   assert.equal(list.status, 200);
   assert.equal(list.body.length, 1);
+  const noDrafts = await api('GET', '/products?status=draft');
+  assert.deepEqual(noDrafts.body, [], 'an empty product list is still a list');
   assert.equal((await api('GET', `/products/${state.productId}`)).body.SKU, 'CBL-1');
   assert.equal((await api('GET', '/products/not-a-real-id')).status, 404, 'malformed ids are simply not found');
 
@@ -111,7 +113,7 @@ test('products: create with opening stock, list, update, status flow', async () 
 
   const draft = await api('PATCH', `/products/${state.productId}/status`, { status: 'draft' });
   assert.equal(draft.body.status, 'draft');
-  assert.deepEqual((await api('GET', '/products')).body.products, [], 'drafts are hidden from the active list');
+  assert.deepEqual((await api('GET', '/products')).body, [], 'drafts are hidden from the active list');
   assert.equal((await api('GET', '/products?status=draft')).body.length, 1);
   assert.equal((await api('PATCH', `/products/${state.productId}/status`, { status: 'active' })).body.status, 'active');
 });
@@ -310,7 +312,7 @@ test('staff accounts, permissions and tenant isolation', async () => {
   await api('POST', '/auth/register', { username: 'rival', password: 'a-very-long-password', email: 'r@example.com', businessName: 'Rival Ltd' }, { auth: null });
   const rivalLogin = await api('POST', '/auth/login', { username: 'rival', password: 'a-very-long-password' }, { auth: null });
   const rivalToken = /stockflow_token=([^;]+)/.exec(rivalLogin.headers.get('set-cookie'))[1];
-  assert.deepEqual((await api('GET', '/products', undefined, { auth: rivalToken })).body.products, []);
+  assert.deepEqual((await api('GET', '/products', undefined, { auth: rivalToken })).body, [], 'a second business sees no products');
   assert.equal((await api('GET', `/products/${state.productId}`, undefined, { auth: rivalToken })).status, 404);
   assert.equal((await api('GET', `/sales/${state.saleId}`, undefined, { auth: rivalToken })).status, 404);
   assert.equal((await api('GET', '/accounting/trial-balance', undefined, { auth: rivalToken })).body.length, 10);
@@ -345,7 +347,80 @@ test('password reset flow and token invalidation', async () => {
   token = /stockflow_token=([^;]+)/.exec(login.headers.get('set-cookie'))[1];
 });
 
+test('payments and edits on an invoice keep the customer balance in step', async () => {
+  const customerBalance = async () => (await api('GET', `/customers/${state.customerId}`)).body;
+  const before = await customerBalance();
+  const sale = (await api('GET', `/sales/${state.saleId}`)).body;
+
+  // A payment taken against the invoice (what the ledger "Add payment" does).
+  const paid = await api('PUT', `/sales/${state.saleId}`, { paidAmount: Number(sale.paidAmount) + 3 });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.dueAmount, Math.max(0, Number(sale.netAmount) - Number(sale.paidAmount) - 3));
+  let after = await customerBalance();
+  assert.equal(after.currentBalance, before.currentBalance - 3);
+  assert.equal(after.totalPaid, before.totalPaid + 3);
+
+  // Reducing the invoice total lowers what the customer owes and has bought.
+  await api('PUT', `/sales/${state.saleId}`, { netAmount: Number(sale.netAmount) - 2 });
+  after = await customerBalance();
+  assert.equal(after.currentBalance, before.currentBalance - 5);
+  assert.equal(after.totalPurchases, before.totalPurchases - 2);
+
+  // Saving again without money changes posts nothing new.
+  const ledgerCount = (await api('GET', `/customers/ledger/${state.customerId}`)).body.length;
+  await api('PUT', `/sales/${state.saleId}`, { cashierName: 'Bo' });
+  const ledger = (await api('GET', `/customers/ledger/${state.customerId}`)).body;
+  assert.equal(ledger.length, ledgerCount);
+  assert.equal(ledger.at(-1).runningBalance, before.currentBalance - 5);
+
+  // Undoing both changes (a lower payment, a higher total) restores the balance.
+  await api('PUT', `/sales/${state.saleId}`, { paidAmount: Number(sale.paidAmount), netAmount: Number(sale.netAmount) });
+  after = await customerBalance();
+  assert.equal(after.currentBalance, before.currentBalance);
+  assert.equal(after.totalPaid, before.totalPaid);
+  assert.equal(after.totalPurchases, before.totalPurchases);
+  state.balanceBeforeWriteOff = after.currentBalance;
+});
+
+test('linking walk-in invoices to a registered customer posts them to the ledger', async () => {
+  const walkIn = await api('POST', '/sales', {
+    customerName: 'Walk In', customerContact: '0311',
+    items: [{ productId: state.productId, productName: 'Cable', SKU: 'CBL-1', quantity: 2, perPiecePrice: 10 }],
+    paidAmount: 5, paymentMethod: 'Cash', cashAmount: 5
+  });
+  assert.equal(walkIn.status, 201, JSON.stringify(walkIn.body));
+  const customer = (await api('POST', '/customers', { name: 'Walk In', contact: '0311' })).body;
+
+  const linked = await api('POST', `/customers/${customer._id}/link-sales`, { saleIds: [walkIn.body._id] });
+  assert.equal(linked.status, 200, JSON.stringify(linked.body));
+  assert.equal(linked.body.linked, 1);
+  assert.equal(linked.body.customer.currentBalance, 15);
+  assert.equal(linked.body.customer.totalPurchases, 20);
+  assert.equal(linked.body.customer.totalPaid, 5);
+  assert.equal((await api('GET', `/sales/${walkIn.body._id}`)).body.customerId, customer._id);
+  const linkedLedger = (await api('GET', `/customers/ledger/${customer._id}`)).body;
+  assert.equal(linkedLedger.length, 2);
+  for (const entry of linkedLedger) {
+    assert.equal(new Date(entry.transactionDate).getTime(), new Date(walkIn.body.createdAt).getTime(), 'linked invoice keeps its own date');
+  }
+
+  // An invoice that already belongs to a customer is never moved or re-posted.
+  const again = await api('POST', `/customers/${customer._id}/link-sales`, { saleIds: [walkIn.body._id] });
+  assert.equal(again.body.linked, 0);
+  assert.equal(again.body.customer.currentBalance, 15);
+  assert.equal((await api('POST', `/customers/${customer._id}/link-sales`, { saleIds: [] })).status, 400);
+
+  await api('DELETE', `/sales/${walkIn.body._id}`);
+});
+
 test('deleting a sale reverses accounting; bad-debt write-off and customer deletion work', async () => {
+  // 27 sale − 10 paid − 7 ledger payment − 9 credit refund − 2 extra paid on edit
+  // leaves the customer 1 in credit, which cannot be written off.
+  assert.equal(state.balanceBeforeWriteOff, -1);
+  assert.equal((await api('POST', `/customers/${state.customerId}/bad-debt-writeoff`, { amount: 1, reason: 'x' })).status, 400);
+  await api('PUT', `/sales/${state.saleId}`, { netAmount: 20 });
+  assert.equal((await api('GET', `/customers/${state.customerId}`)).body.currentBalance, 1);
+
   const writeOff = await api('POST', `/customers/${state.customerId}/bad-debt-writeoff`, { amount: 1, reason: 'uncollectible' });
   assert.equal(writeOff.status, 200, JSON.stringify(writeOff.body));
   assert.equal((await api('POST', `/customers/${state.customerId}/bad-debt-writeoff`, { amount: 99999, reason: 'x' })).status, 400);
