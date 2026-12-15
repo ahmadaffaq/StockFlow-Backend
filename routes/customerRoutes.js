@@ -13,6 +13,7 @@ router.delete('/delete-client', auth, admin, customerController.deleteCustomerBy
 router.get('/:id', auth, permission('customers', 'read'), customerController.getCustomerById);
 router.post('/payment', auth, permission('customerLedger', 'create'), customerController.addPayment);
 router.post('/:customerId/bad-debt-writeoff', auth, admin, customerController.writeOffCustomerBadDebt);
+router.post('/:customerId/link-sales', auth, admin, customerController.linkSalesToCustomer);
 router.get('/ledger/:customerId', auth, permission('customerLedger', 'read'), customerController.getCustomerLedger);
 
 module.exports = router;

@@ -30,15 +30,9 @@ exports.getAll = async (req, res) => {
         ? { $or: [{ status: 'active' }, { status: { $exists: false } }] }
         : { status: requestedStatus };
     const products = await Product.find(statusFilter);
-    
-    if (!products || products.length === 0) {
-      return res.status(200).json({ 
-        message: 'No products found', 
-        products: [] 
-      });
-    }
-    
-    res.status(200).json(products);
+    // Always a list (an empty one when there are no products) so every client
+    // can treat the response the same way.
+    res.status(200).json(Array.isArray(products) ? products : []);
   } catch (error) {
     console.error('Error in getAll products:', error);
     
