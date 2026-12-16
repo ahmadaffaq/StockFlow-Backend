@@ -413,6 +413,61 @@ test('linking walk-in invoices to a registered customer posts them to the ledger
   await api('DELETE', `/sales/${walkIn.body._id}`);
 });
 
+test('an invoice payment reaches the customer balance even when accounting fails, and recheck repairs older gaps', async () => {
+  const customer = (await api('POST', '/customers', { name: 'Mian', contact: '0300' })).body;
+  const sale = (await api('POST', '/sales', {
+    customerId: customer._id, customerName: 'Mian', customerContact: '0300',
+    items: [{ productId: state.productId, productName: 'Cable', SKU: 'CBL-1', quantity: 3, perPiecePrice: 10 }],
+    paidAmount: 5, paymentMethod: 'Cash', cashAmount: 5
+  })).body;
+  const balance = async () => (await api('GET', `/customers/${customer._id}`)).body;
+  assert.equal((await balance()).currentBalance, 25);
+
+  // 1. The accounting step throws after the invoice is saved: the customer's
+  //    balance must still follow the payment.
+  const AccountingService = require('../services/accountingService');
+  const reverse = AccountingService.reverseSaleAccounting;
+  AccountingService.reverseSaleAccounting = async () => { throw new Error('accounting down'); };
+  try {
+    const failed = await api('PUT', `/sales/${sale._id}`, { paidAmount: 15 });
+    assert.equal(failed.status, 500);
+  } finally {
+    AccountingService.reverseSaleAccounting = reverse;
+  }
+  assert.equal((await api('GET', `/sales/${sale._id}`)).body.paidAmount, 15);
+  let after = await balance();
+  assert.equal(after.currentBalance, 15);
+  assert.equal(after.totalPaid, 15);
+
+  // 2. A gap left by older code (the invoice was paid, the ledger never heard).
+  const customerController = require('../controllers/customerController');
+  const sync = customerController.syncCustomerWithSale;
+  customerController.syncCustomerWithSale = async () => [];
+  try {
+    assert.equal((await api('PUT', `/sales/${sale._id}`, { paidAmount: 30 })).status, 200);
+  } finally {
+    customerController.syncCustomerWithSale = sync;
+  }
+  assert.equal((await balance()).currentBalance, 15, 'ledger is out of step with the invoice');
+
+  const recheck = await api('POST', `/customers/${customer._id}/reconcile`);
+  assert.equal(recheck.status, 200, JSON.stringify(recheck.body));
+  assert.equal(recheck.body.corrected.length, 1);
+  assert.equal(recheck.body.corrected[0].fixed, 15);
+  after = await balance();
+  assert.equal(after.currentBalance, 0);
+  assert.equal(after.totalPaid, 30);
+  assert.equal(after.totalPurchases, 30);
+
+  // Rechecking again, or every customer, changes nothing more.
+  assert.equal((await api('POST', `/customers/${customer._id}/reconcile`)).body.corrected.length, 0);
+  const all = await api('POST', '/customers/reconcile');
+  assert.equal(all.status, 200);
+  assert.equal(all.body.corrected.length, 0, JSON.stringify(all.body.corrected));
+
+  await api('DELETE', `/sales/${sale._id}`);
+});
+
 test('deleting a sale reverses accounting; bad-debt write-off and customer deletion work', async () => {
   // 27 sale − 10 paid − 7 ledger payment − 9 credit refund − 2 extra paid on edit
   // leaves the customer 1 in credit, which cannot be written off.

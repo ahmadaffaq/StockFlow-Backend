@@ -397,6 +397,75 @@ exports.linkSalesToCustomer = async (req, res) => {
   }
 };
 
+// Brings a registered customer's balance back in line with their invoices.
+// For every invoice linked to the customer, what the ledger holds for it
+// (debits minus credits) should equal what is still due on it (net - paid).
+// A gap means a change to the invoice never reached the ledger (for example an
+// invoice payment saved while a later step failed); one entry closes it.
+// Invoices with refunds are skipped: refunds post to the ledger in their own way.
+const reconcileCustomer = async (customerId, createdBy) => {
+  const customer = await Customer.findById(customerId);
+  if (!customer) return null;
+  const sales = await Sale.find({ customerId: customer._id });
+  const fixes = [];
+  for (const sale of sales) {
+    if ((sale.refunds || []).length) continue;
+    const entries = await CustomerLedger.find({ customerId: customer._id, referenceId: sale._id, referenceModel: 'Sale' });
+    const recorded = roundMoney(entries.reduce((sum, entry) => sum + (Number(entry.debit) || 0) - (Number(entry.credit) || 0), 0));
+    const expected = roundMoney((Number(sale.netAmount) || 0) - (Number(sale.paidAmount) || 0));
+    const gap = roundMoney(recorded - expected);
+    if (Math.abs(gap) < 0.01) continue;
+
+    const ref = String(sale.invoiceNumber || String(sale._id).slice(-6).toUpperCase());
+    customer.currentBalance = roundMoney((Number(customer.currentBalance) || 0) - gap);
+    if (gap > 0) customer.totalPaid = roundMoney((Number(customer.totalPaid) || 0) + gap);
+    else customer.totalPaid = Math.max(0, roundMoney((Number(customer.totalPaid) || 0) + gap));
+    const entry = new CustomerLedger({
+      customerId: customer._id,
+      transactionType: gap > 0 ? 'Payment' : 'Adjustment',
+      referenceId: sale._id,
+      referenceModel: 'Sale',
+      description: gap > 0
+        ? `Payment on invoice #${ref} brought onto the ledger`
+        : `Invoice #${ref} balance corrected`,
+      debit: Math.max(0, -gap),
+      credit: Math.max(0, gap),
+      runningBalance: customer.currentBalance,
+      createdBy
+    });
+    await entry.save();
+    fixes.push({ saleId: sale._id, invoice: ref, amount: gap });
+  }
+  if (fixes.length) await customer.save();
+  return { customer, fixes };
+};
+
+// POST /customers/reconcile            every customer
+// POST /customers/:customerId/reconcile one customer
+exports.reconcileBalances = async (req, res) => {
+  try {
+    const ids = req.params.customerId
+      ? [req.params.customerId]
+      : (await Customer.find({})).map((customer) => customer._id);
+    const results = [];
+    for (const id of ids) {
+      const result = await reconcileCustomer(id, req.user._id);
+      if (result?.fixes.length) {
+        results.push({
+          customerId: result.customer._id,
+          name: result.customer.name,
+          fixed: roundMoney(result.fixes.reduce((sum, fix) => sum + fix.amount, 0)),
+          invoices: result.fixes.map((fix) => fix.invoice),
+          balance: result.customer.currentBalance
+        });
+      }
+    }
+    return res.json({ checked: ids.length, corrected: results });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not recheck balances' });
+  }
+};
+
 // Export the helpers for use in Sale Controller
 exports.syncCustomerWithSale = syncCustomerWithSale;
 exports.updateCustomerLedger = updateCustomerLedger;
