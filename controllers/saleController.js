@@ -832,6 +832,10 @@ exports.updateSale = async (req, res) => {
     sale.dueAmount = Math.max(0, Math.round(((Number(sale.netAmount) || 0) - (Number(sale.paidAmount) || 0)) * 100) / 100);
 
     await sale.save();
+    // Bring the customer's balance in line with the invoice straight away. If
+    // the accounting step below fails, the invoice is already saved, so the
+    // customer ledger must not depend on it.
+    await customerController.syncCustomerWithSale(sale, previousNet, previousPaid, { createdBy: req.user._id });
     await AccountingService.reverseSaleAccounting(sale);
     const revision = sale.accountingRevision;
     await AccountingService.recordSale(sale, null, {
@@ -850,7 +854,6 @@ exports.updateSale = async (req, res) => {
         cogsRefundKey: `sale:${sale._id}:refund:${refund._id}:cogs:r${revision}`
       });
     }
-    await customerController.syncCustomerWithSale(sale, previousNet, previousPaid, { createdBy: req.user._id });
     const updated = await Sale.findById(req.params.id).lean();
     res.json(updated);
   } catch (e) {

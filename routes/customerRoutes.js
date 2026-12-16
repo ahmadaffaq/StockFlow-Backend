@@ -14,6 +14,8 @@ router.get('/:id', auth, permission('customers', 'read'), customerController.get
 router.post('/payment', auth, permission('customerLedger', 'create'), customerController.addPayment);
 router.post('/:customerId/bad-debt-writeoff', auth, admin, customerController.writeOffCustomerBadDebt);
 router.post('/:customerId/link-sales', auth, admin, customerController.linkSalesToCustomer);
+router.post('/reconcile', auth, admin, customerController.reconcileBalances);
+router.post('/:customerId/reconcile', auth, admin, customerController.reconcileBalances);
 router.get('/ledger/:customerId', auth, permission('customerLedger', 'read'), customerController.getCustomerLedger);
 
 module.exports = router;
