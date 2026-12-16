@@ -66,8 +66,14 @@ exports.update = async (req, res) => {
         discountTotal += discount;
       });
       
-      const shippingCharges = Number(req.body.shippingCharges) || order.shippingCharges || 0;
-      const grandTotal = subtotal + taxTotal - discountTotal + shippingCharges;
+      // An explicit 0 removes shipping; only fall back to the stored value when
+      // the request leaves shipping out.
+      const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+      const shippingCharges = round2(req.body.shippingCharges !== undefined ? req.body.shippingCharges : order.shippingCharges);
+      subtotal = round2(subtotal);
+      taxTotal = round2(taxTotal);
+      discountTotal = round2(discountTotal);
+      const grandTotal = round2(subtotal + taxTotal - discountTotal + shippingCharges);
       
       req.body.subtotal = subtotal;
       req.body.taxTotal = taxTotal;
@@ -85,7 +91,8 @@ exports.update = async (req, res) => {
       const paymentTerms = req.body.paymentTerms;
       const grandTotal = Number(req.body.grandTotal ?? 0);
       if (paymentTerms === 'Advance Payment' && req.body.advanceAmount !== undefined) {
-        const advancePaid = Number(req.body.advanceAmount) || 0;
+        // Advance orders are settled by the advance plus the final payment.
+        const advancePaid = (Number(req.body.advanceAmount) || 0) + (Number(req.body.finalPayment) || 0);
         req.body.paymentStatus = advancePaid >= grandTotal ? 'Paid' : (advancePaid > 0 ? 'Partially Paid' : 'Unpaid');
         if (advancePaid > 0 && !req.body.advancePaymentDateTime) {
           req.body.advancePaymentDateTime = new Date();
